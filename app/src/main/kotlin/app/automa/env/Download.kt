@@ -11,14 +11,21 @@ import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
 /**
- * The only network code of the app (DESIGN §8): HTTPS GETs. A file stays only if its SHA-256 is correct; a text
- * (the release data for the update) has a size limit. HttpsURLConnection follows redirects only from https to https.
+ * The only network code of the app (DESIGN §8): HTTPS GETs. A file stays only if its SHA-256 (or SHA-512) is correct;
+ * a text (the release data for the update) has a size limit. HttpsURLConnection follows redirects only from https to
+ * https.
  */
 object Download {
-    suspend fun fetch(url: String, to: File, sha256: String, maxBytes: Long, progress: (Float) -> Unit) =
+    /** [sha] is the hex SHA-256 or SHA-512 of the file: its length tells which one (Antigravity gives only SHA-512). */
+    suspend fun fetch(url: String, to: File, sha: String, maxBytes: Long, progress: (Float) -> Unit) =
         withContext(Dispatchers.IO) {
             val part = File(to.path + ".part")
-            val digest = MessageDigest.getInstance("SHA-256")
+            val algorithm = when (sha.length) {
+                64 -> "SHA-256"
+                128 -> "SHA-512"
+                else -> throw IOException("No checksum for the file")
+            }
+            val digest = MessageDigest.getInstance(algorithm)
             val connection = open(url)
             try {
                 val total = connection.contentLengthLong
@@ -40,7 +47,7 @@ object Download {
                     }
                 }
                 if (total >= 0 && done != total) throw IOException("Download incomplete")
-                if (hex(digest.digest()) != sha256) throw IOException("The file is not the expected file (SHA-256)")
+                if (hex(digest.digest()) != sha) throw IOException("The file is not the expected file ($algorithm)")
                 if (!part.renameTo(to)) throw IOException("Cannot save the file")
             } finally {
                 connection.disconnect()

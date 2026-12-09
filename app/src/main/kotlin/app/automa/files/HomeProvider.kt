@@ -136,11 +136,13 @@ class HomeProvider : DocumentsProvider() {
         const val ROOT = "home"
 
         /**
-         * The login files of Claude Code, Codex, opencode and gh. Another app does not get them, also with a grant on
-         * all of home (review DS-L-28).
+         * The login files of Claude Code, Codex, Antigravity (with no keyring, and its plugin logins), opencode and gh. Another
+         * app does not get them, also with a grant on all of home (review DS-L-28).
          */
-        val LOGINS = listOf(".claude/.credentials.json", ".codex/auth.json", ".local/share/opencode/auth.json", ".config/gh/hosts.yml")
-            .mapTo(HashSet()) { "$ROOT/$it" }
+        val LOGINS = listOf(
+            ".claude/.credentials.json", ".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token",
+            ".config/antigravity/plugin-secrets.json", ".local/share/opencode/auth.json", ".config/gh/hosts.yml",
+        ).mapTo(HashSet()) { "$ROOT/$it" }
         val TEXT = setOf("md", "kt", "kts", "ts", "tsx", "js", "json", "yml", "yaml", "toml", "sh", "py", "rs", "go", "log", "diff", "patch")
         val ROOT_COLUMNS = arrayOf(
             Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY, Root.COLUMN_FLAGS,

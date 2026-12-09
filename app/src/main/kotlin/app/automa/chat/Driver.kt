@@ -11,10 +11,12 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.getAndUpdate
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 
@@ -76,6 +78,15 @@ abstract class Driver(val dir: String) {
     @Volatile private var pipe: Pipe? = null
     private var keys = 0
 
+    /**
+     * The model, effort and mode that the user selected last in a chat of this agent. After the start, the driver
+     * selects each one that the agent offers.
+     */
+    var defaults: Map<Setting, String> = emptyMap()
+
+    /** The start and the [defaults] are done: the queue can go. */
+    private var started = false
+
     /** The agent program and its arguments. */
     protected abstract fun command(): List<String>
 
@@ -135,11 +146,16 @@ abstract class Driver(val dir: String) {
     /** Talks with the agent on [pipe] until it ends. Runs in [scope]. */
     internal suspend fun read(pipe: Pipe, scope: CoroutineScope) {
         attach { json -> withContext(Dispatchers.IO) { pipe.send(json) } }
-        scope.launch(serial) { safely { begin() } }
+        scope.launch(serial) {
+            safely { begin() }
+            preset()
+        }
+        val queue = drive(scope)
         var code: Int? = null
         try {
             code = runInterruptible(Dispatchers.IO) { pipe.read { json -> scope.launch(serial) { safely { receive(json) } } } }
         } finally {
+            queue.cancel()
             // Also after a close (a cancel): the waiting calls of user actions must fail, else they wait for ever and keep
             // the driver (review DS-L-70, DS-L-78, KM-M-31).
             withContext(NonCancellable + serial) {
@@ -151,6 +167,58 @@ abstract class Driver(val dir: String) {
                 }
             }
         }
+    }
+
+    /**
+     * Selects the [defaults] that the agent offers (the model first: the efforts and modes can depend on it), then lets
+     * the queue go. Not after a failed start or with no login: a select would only give an error. An agent that does
+     * not answer must not stop the queue: at most [PRESET_MS].
+     */
+    internal suspend fun preset() = withContext(serial) {
+        if (flow.value.ended == null && flow.value.login == null) withTimeoutOrNull(PRESET_MS) {
+            for (setting in listOf(Setting.Model, Setting.Effort, Setting.Mode)) {
+                val id = defaults[setting] ?: continue
+                val s = flow.value
+                val (current, options) = when (setting) {
+                    Setting.Model -> s.model to s.models
+                    Setting.Effort -> s.effort to s.efforts
+                    Setting.Mode -> s.mode to s.modes
+                }
+                if (id != current && options.any { it.id == id }) select(setting, id)
+            }
+        }
+        started = true
+        next()
+    }
+
+    /**
+     * Sends [text] when the agent is free and no other message waits, else puts it at the end of the queue. Each [send]
+     * sets `busy` before its first suspension, so a check and a send cannot overlap with another send.
+     */
+    suspend fun submit(text: String) = withContext(serial) {
+        val s = flow.value
+        when {
+            s.queue.isEmpty() && free(s) -> send(text)
+            s.queue.size < MAX_QUEUE -> update { it.copy(queue = it.queue + Queued(key("queued"), text)) }
+        }
+    }
+
+    /** Removes the message [key] from the queue. */
+    fun unqueue(key: String) = flow.update { s -> s.copy(queue = s.queue.filterNot { it.key == key }) }
+
+    /** Takes all messages out of the queue: a Stop gives them back to the composer, so that no new turn starts. */
+    fun drain(): List<String> = flow.getAndUpdate { it.copy(queue = emptyList()) }.queue.map { it.text }
+
+    /** Each change of the state can free the agent: then the next message of the queue goes. Until a cancel. */
+    internal fun drive(scope: CoroutineScope) = scope.launch(serial) { flow.collect { if (it.queue.isNotEmpty() && free(it)) next() } }
+
+    /** The agent can take a message now. */
+    private fun free(s: ChatState) = started && !s.busy && !s.starting && s.asks.isEmpty() && s.ended == null
+
+    /** Sends the first message of the queue when the agent is free. One atomic take: a removal by the user cannot cross it. */
+    private suspend fun next() {
+        val before = flow.getAndUpdate { if (free(it)) it.copy(queue = it.queue.drop(1)) else it }
+        if (free(before)) before.queue.firstOrNull()?.let { send(it.text) }
     }
 
     /** Where the messages to the agent go. [run] sets the pipe; the tests set a list. */
@@ -216,6 +284,7 @@ abstract class Driver(val dir: String) {
 }
 
 private const val MAX_ROWS = 2000
+private const val PRESET_MS = 30_000L
 
 private val ID = Regex("[A-Za-z0-9_-]{1,128}")
 

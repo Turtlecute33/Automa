@@ -37,7 +37,7 @@ class AutomaApp : Application() {
     val setup by lazy { Setup(env, cacheDir, tff, agents, prefs) }
     val links by lazy { Links(env.file(Links.DIR)) }
     val sessions by lazy { Sessions(this, env) }
-    val chats by lazy { Chats(this, env, scope) }
+    val chats by lazy { Chats(this, env, prefs, scope) }
     val repos by lazy { Repos(env) }
     val github by lazy { GitHub(env, secrets, prefs) }
 

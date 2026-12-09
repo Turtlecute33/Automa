@@ -1,5 +1,6 @@
 package app.automa
 
+import app.automa.chat.AntigravityDriver
 import app.automa.chat.Answer
 import app.automa.chat.Ask
 import app.automa.chat.ClaudeDriver
@@ -8,6 +9,7 @@ import app.automa.chat.Driver
 import app.automa.chat.Entry
 import app.automa.chat.Guest
 import app.automa.chat.OpencodeDriver
+import app.automa.chat.Setting
 import app.automa.chat.Status
 import app.automa.chat.clean
 import app.automa.chat.strings
@@ -22,7 +24,7 @@ import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-/** The three chat drivers with scripted agent messages (made-up data, DESIGN §13). No process, no network. */
+/** The chat drivers with scripted agent messages (made-up data, DESIGN §13). No process, no network. */
 class ChatTest {
     private class FakeGuest(val files: MutableMap<String, String> = HashMap(), val canAppend: Boolean = true) : Guest {
         val reads = ArrayList<Pair<String, String>>()
@@ -472,6 +474,121 @@ class ChatTest {
         )
         sending.join()
         assertEquals("1. Change a.kt", assertIs<Ask.Plan>(d.state.value.asks.single()).plan)
+    }
+
+    @Test
+    fun antigravityStartsOnlyInATrustedFolder() = runBlocking {
+        // agy acp loads the hooks and MCP servers of a folder also with no trust (Antigravity CLI issue 1449).
+        val d = AntigravityDriver(dir, FakeGuest()).wired()
+        assertFalse(d.prepare())
+        assertTrue(d.state.value.ended != null && "trust" in d.state.value.login.orEmpty())
+        val settings = "/root/.gemini/antigravity-cli/settings.json"
+        val trusted = AntigravityDriver(dir, FakeGuest(mutableMapOf(settings to """{"trustedWorkspaces":["/root/repos/other","$dir"]}"""))).wired()
+        assertTrue(trusted.prepare())
+        assertTrue(AntigravityDriver.trusted("\uFEFF" + """{"trustedWorkspaces":["file://$dir/"]}""", dir))
+        // Only the folder itself, as Antigravity matches it.
+        assertFalse(AntigravityDriver.trusted("""{"trustedWorkspaces":["/root/repos"]}""", dir))
+        assertFalse(AntigravityDriver.trusted("""{"trustedWorkspaces":["$dir-old"]}""", dir))
+        assertFalse(AntigravityDriver.trusted("not json", dir))
+    }
+
+    /** The ACP start of [d]: [answer] is the answer to `session/new` (a "result" or an "error"). */
+    private suspend fun kotlinx.coroutines.CoroutineScope.acpStart(d: Driver, answer: String) {
+        val begin = launch(kotlinx.coroutines.Dispatchers.Default) { d.begin() }
+        val init = sentWith("initialize")
+        d.feed("""{"jsonrpc":"2.0","id":${init.getLong("id")},"result":{"protocolVersion":1,"agentInfo":{"name":"Antigravity ACP Server","version":"1.5.27"}}}""")
+        d.feed("""{"jsonrpc":"2.0","id":${sentWith("session/new").getLong("id")},$answer}""")
+        begin.join()
+    }
+
+    @Test
+    fun antigravityLoginAndSessionModes() = runBlocking {
+        suspend fun AntigravityDriver.start(answer: String) = acpStart(this, answer)
+        val out = AntigravityDriver(dir, FakeGuest()).wired()
+        out.start(""""error":{"code":-32000,"message":"Authentication required"}""")
+        assertTrue("not logged in" in out.state.value.login.orEmpty())
+        assertFalse(out.state.value.starting)
+
+        synchronized(sent) { sent.clear() }
+        val d = AntigravityDriver(dir, FakeGuest()).wired()
+        d.start(""""result":{"sessionId":"c0ffee-1","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"accept-edits","name":"Accept edits"},{"id":"plan","name":"Plan"}]},
+            "configOptions":[{"id":"model","category":"model","type":"select","currentValue":"gemini-pro","options":[{"value":"gemini-pro","name":"Gemini Pro"}]},
+            {"id":"thinking_level","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]}""")
+        assertNull(d.state.value.login)
+        assertEquals(listOf("default", "accept-edits", "plan"), d.state.value.modes.map { it.id })
+        assertEquals("gemini-pro" to "high", d.state.value.model to d.state.value.effort)
+        // No mode config option: the mode goes with session/set_mode.
+        val selecting = launch(kotlinx.coroutines.Dispatchers.Default) { d.select(Setting.Mode, "plan") }
+        val mode = sentWith("session/set_mode")
+        assertEquals("plan", mode.getJSONObject("params").getString("modeId"))
+        d.feed("""{"jsonrpc":"2.0","id":${mode.getLong("id")},"result":{}}""")
+        selecting.join()
+        assertEquals("plan", d.state.value.mode)
+        // agy 1.5 is not opencode 1.x: a /command goes to the agent. No local plan card after a turn in Plan mode.
+        val sending = launch(kotlinx.coroutines.Dispatchers.Default) { d.send("/review the diff") }
+        val prompt = sentWith("session/prompt")
+        d.feed(
+            """{"jsonrpc":"2.0","method":"session/update","params":{"update":{"sessionUpdate":"agent_message_chunk","messageId":"m","content":{"type":"text","text":"1. Change a.kt"}}}}""",
+            """{"jsonrpc":"2.0","id":${prompt.getLong("id")},"result":{"stopReason":"end_turn"}}""",
+        )
+        sending.join()
+        assertTrue(d.state.value.asks.isEmpty())
+        assertEquals("agy --conversation c0ffee-1", d.terminal())
+    }
+
+    @Test
+    fun aNewChatSelectsTheLastChoicesThatTheAgentOffers() = runBlocking {
+        val d = AntigravityDriver(dir, FakeGuest()).wired()
+        d.defaults = mapOf(Setting.Model to "gemini-flash", Setting.Effort to "max", Setting.Mode to "plan")
+        fun options(model: String) = """"configOptions":[{"id":"model","category":"model","type":"select","currentValue":"$model","options":[{"value":"gemini-pro","name":"Gemini Pro"},{"value":"gemini-flash","name":"Gemini Flash"}]},
+            {"id":"thinking_level","category":"thought_level","type":"select","currentValue":"high","options":[{"value":"low","name":"Low"},{"value":"high","name":"High"}]}]"""
+        acpStart(d, """"result":{"sessionId":"s1","modes":{"currentModeId":"default","availableModes":[{"id":"default","name":"Default"},{"id":"plan","name":"Plan"}]},${options("gemini-pro")}}""")
+        val preset = launch(kotlinx.coroutines.Dispatchers.Default) { d.preset() }
+        // The model first: the efforts can depend on it.
+        val model = sentWith("session/set_config_option")
+        assertEquals("model" to "gemini-flash", model.getJSONObject("params").let { it.getString("configId") to it.getString("value") })
+        d.feed("""{"jsonrpc":"2.0","id":${model.getLong("id")},"result":{${options("gemini-flash")}}}""")
+        // "max" is not an effort of this agent: no change. The mode with session/set_mode.
+        val mode = sentWith("session/set_mode")
+        d.feed("""{"jsonrpc":"2.0","id":${mode.getLong("id")},"result":{}}""")
+        preset.join()
+        val s = d.state.value
+        assertEquals(listOf("gemini-flash", "high", "plan"), listOf(s.model, s.effort, s.mode))
+        assertEquals(1, synchronized(sent) { sent.count { it.optString("method") == "session/set_config_option" } })
+    }
+
+    @Test
+    fun messagesWaitInTheQueueAndAStopGivesThemBack() = runBlocking {
+        fun users() = synchronized(sent) { sent.filter { it.optString("type") == "user" } }.map {
+            it.getJSONObject("message").getJSONArray("content").getJSONObject(0).getString("text")
+        }
+        val turnEnd = """{"type":"result","subtype":"success","is_error":false,"result":"ok"}"""
+        val d = ClaudeDriver(dir, FakeGuest()).wired()
+        val queue = d.drive(background)
+        // During the start, a message waits. The limit of the queue holds.
+        repeat(app.automa.chat.MAX_QUEUE + 1) { d.submit("m$it") }
+        assertEquals(app.automa.chat.MAX_QUEUE, d.state.value.queue.size)
+        assertTrue(users().isEmpty())
+        repeat(app.automa.chat.MAX_QUEUE - 2) { d.unqueue(d.state.value.queue[1].key) }
+        assertEquals(listOf("m0", "m19"), d.state.value.queue.map { it.text })
+        // The start ends: the first message goes, the next waits for the end of the turn.
+        d.feed(turnEnd)
+        d.preset()
+        assertEquals(listOf("m0"), users())
+        assertTrue(d.state.value.busy)
+        d.feed(turnEnd)
+        kotlinx.coroutines.withTimeout(5000) { while (users().size < 2) kotlinx.coroutines.delay(10) }
+        assertEquals(listOf("m0", "m19"), users())
+        // A message during the turn waits; a Stop takes it back, and the end of the turn sends nothing.
+        d.submit("after")
+        assertEquals(listOf("after"), d.drain())
+        d.feed(turnEnd)
+        kotlinx.coroutines.delay(200)
+        assertEquals(2, users().size)
+        // A free agent gets a message at once.
+        d.submit("now")
+        assertEquals(listOf("m0", "m19", "now"), users())
+        queue.cancel()
     }
 
     @Test

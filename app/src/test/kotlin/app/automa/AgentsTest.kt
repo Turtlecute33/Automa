@@ -1,5 +1,6 @@
 package app.automa
 
+import app.automa.env.Agent
 import app.automa.env.Agents
 import app.automa.env.Pins
 import app.automa.env.Setup
@@ -33,6 +34,21 @@ class AgentsTest {
         assertNull(Setup.release(json("v0.170.0"), Pins.CODEX_ASSET, "rust-v"))
         assertNull(Setup.release(json("rust-v0.170.0-alpha.1"), Pins.CODEX_ASSET, "rust-v"))
         assertNull(Setup.release(json("rust-v0.170.0", "codex-x86_64-unknown-linux-musl.zst"), Pins.CODEX_ASSET, "rust-v"))
+    }
+
+    @Test
+    fun antigravityManifest() {
+        fun json(version: String = Pins.AGY_VERSION, url: String = Pins.AGY_URL, sha512: String = Pins.AGY_SHA512) =
+            """{"version": "$version", "url": "$url", "sha512": "$sha512"}"""
+        // The pin is a release from the manifest of Google.
+        assertEquals(Agents.pinned(Agent.Antigravity), Agents.agy(json()))
+        // The link must be the musl arm64 file of the same version in Google storage.
+        assertFailsWith<IOException> { Agents.agy(json(version = "1.5.28")) }
+        assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("linux-arm-musl/cli_linux_arm64_musl", "linux-arm/cli_linux_arm64"))) }
+        assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("storage.googleapis.com", "storage.example.com"))) }
+        assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("1.5.27-", "1.5.27-1/../"))) }
+        assertFailsWith<IOException> { Agents.agy(json(sha512 = sha)) }
+        assertFailsWith<IOException> { Agents.agy("<html>") }
     }
 
     @Test

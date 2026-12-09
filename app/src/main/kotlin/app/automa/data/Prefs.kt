@@ -4,6 +4,8 @@ import android.content.Context
 import android.content.SharedPreferences
 import android.provider.DocumentsContract
 import androidx.core.content.edit
+import app.automa.chat.Setting
+import app.automa.env.Agent
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -63,6 +65,21 @@ class Prefs(private val context: Context) {
         prefs.edit { putInt(FONT, _fontSize.value) }
     }
 
+    /** The model, effort and mode that the user selected last in a chat of [agent] (DESIGN §13). */
+    fun choices(agent: Agent): Map<Setting, String> = Setting.entries.mapNotNull { setting ->
+        runCatching { prefs.getString(choice(agent, setting), null) }.getOrNull()?.let { setting to it }
+    }.toMap()
+
+    /**
+     * Keeps [id] of [setting] for the next chats of [agent]. Not the mode "auto" (Claude Code, Codex, Antigravity): a new
+     * chat must not run commands with no question before the user selects it again. It also forgets an older mode.
+     */
+    fun setChoice(agent: Agent, setting: Setting, id: String) = prefs.edit {
+        if (setting == Setting.Mode && id == AUTO) remove(choice(agent, setting)) else putString(choice(agent, setting), id.take(MAX_ID))
+    }
+
+    private fun choice(agent: Agent, setting: Setting) = "chat_${agent.command}_${setting.name.lowercase()}"
+
     companion object {
         /** For the documents provider, which can run before [load]. */
         fun lockOn(context: Context) = context.getSharedPreferences("settings", Context.MODE_PRIVATE).getBoolean(LOCK, false)
@@ -72,6 +89,8 @@ class Prefs(private val context: Context) {
         private const val FONT = "font_size"
         private const val GIT_NAME = "git_name"
         private const val GIT_EMAIL = "git_email"
+        private const val AUTO = "auto"
+        private const val MAX_ID = 256
         const val DEFAULT_FONT = 12
         const val MIN_FONT = 7
         const val MAX_FONT = 28

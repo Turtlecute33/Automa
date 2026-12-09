@@ -62,6 +62,20 @@ object Pins {
 
     fun codexUrl(version: String) = "https://github.com/openai/codex/releases/download/rust-v$version/$CODEX_ASSET"
 
-    /** Size limit of an agent download (a .zst file). */
+    /**
+     * Antigravity CLI (`agy`): a tar.gz file with one static musl program. Google gives only a SHA-512, in a manifest
+     * with the version and the link (the link has a build number). The update reads the same manifest.
+     */
+    const val AGY_VERSION = "1.5.27"
+    const val AGY_URL =
+        "https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.27-6126849739325440/linux-arm-musl/cli_linux_arm64_musl.tar.gz"
+    const val AGY_SHA512 =
+        "f5eb581d81cebb247c7a5aefb8d6cdb1db75cb2e5a44aa438697486a1df95e919716dccd681978cbff3ecf6e401651c3decd2587cdddce1090207f609d1e66ab"
+    const val AGY_MANIFEST = "https://antigravity-cli-auto-updater-974169037036.us-central1.run.app/manifests/linux_arm64_musl.json"
+
+    /** The program in the tar.gz file. */
+    const val AGY_PROGRAM = "antigravity"
+
+    /** Size limit of an agent download (a .zst or .tar.gz file). */
     const val AGENT_MAX_BYTES = 256L shl 20
 }

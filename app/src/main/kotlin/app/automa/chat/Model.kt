@@ -157,6 +157,13 @@ fun cut(text: String, max: Int): String = if (text.length <= max) text else text
 /** The label of an effort level ("xhigh" is "Extra high"). The id comes from the agent (review DS-L-86). */
 fun effortLabel(id: String) = if (id == "xhigh") "Extra high" else clean(id).replaceFirstChar(Char::uppercase)
 
+/** A message that waits until the agent is free: the end of the turn, of the start and of the open cards. */
+@Immutable
+data class Queued(val key: String, val text: String)
+
+/** The most messages in the queue (review SEC-20: a limit for each list). */
+const val MAX_QUEUE = 20
+
 /** A model, mode or effort that the user can select. */
 @Immutable
 data class Option(val id: String, val label: String, val description: String = "")
@@ -177,6 +184,8 @@ data class ChatState(
     val efforts: List<Option> = emptyList(),
     /** Slash commands for the composer. */
     val commands: List<Option> = emptyList(),
+    /** Messages that go to the agent one after the other ([Driver.submit]). */
+    val queue: List<Queued> = emptyList(),
     /** The agent session or thread id, for a resume in the terminal. */
     val session: String? = null,
     /** The agent is not logged in or has no provider: the user must log in in the terminal. */

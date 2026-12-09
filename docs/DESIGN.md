@@ -24,9 +24,10 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   gh needs a login also for public repositories (exit code 4).
 - The AI provider is Tokens for Friends (TFF), an OpenAI-compatible gateway. The default opencode
   config enables only TFF (decision of the owner, 2026-11-17). §8.
-- Claude Code and Codex are optional agents next to opencode. The user installs each one on
+- Claude Code, Codex and Antigravity (the Antigravity CLI of Google, `agy`; decision of the owner,
+  2026-12-09) are optional agents next to opencode. The user installs each one on
   demand (Settings → Coding agents) and logs in with an own account inside the agent (Claude
-  subscription, ChatGPT). They do not use TFF. Automa has no model setting for them: the user
+  subscription, ChatGPT, Google account). They do not use TFF. Automa has no model setting for them: the user
   selects the model with `/model` (decision of the owner, 2026-11-17).
 - The look is the look of Varco: Catppuccin Mocha colours, JetBrains Mono in the terminal, a
   full-screen terminal with Varco's extra keys. The app is always dark (decision of the owner,
@@ -63,16 +64,21 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   temporary folder and then replaces `/usr/local/bin/opencode` with a rename, so a failure keeps the
   old program and open sessions continue.
 - Agents (`env/Agents.kt`, research F-10), on demand, under the setup mutex, only on a ready guest:
-  - Install: the pinned version in `env/Pins.kt` (Claude Code 2.1.311, Codex 0.169.0). The
-    download is a zstd file with a pinned SHA-256 (`downloads.claude.ai`, GitHub releases).
-    `zstd` (an Alpine package) unpacks it in the guest; for Claude Code, the SHA-256 of the
-    program must also match. A rename puts it in `/usr/local/bin`, with a version file
-    `/etc/automa-<command>`.
+  - Install: the pinned version in `env/Pins.kt` (Claude Code 2.1.311, Codex 0.169.0, Antigravity
+    1.5.27). The Claude Code and Codex download is a zstd file with a pinned SHA-256
+    (`downloads.claude.ai`, GitHub releases); `zstd` (an Alpine package) unpacks it in the guest;
+    for Claude Code, the SHA-256 of the program must also match. The Antigravity download is a
+    tar.gz file in Google storage with one static musl program (`antigravity`) and a pinned
+    SHA-512 (Google gives no SHA-256; `Download` selects the algorithm from the length of the
+    digest); the tar reader extracts only the program. A rename puts it in `/usr/local/bin`, with a
+    version file `/etc/automa-<command>`.
   - Update (Settings → Update): each installed agent goes to its newest stable release, with the
     SHA-256 from the publisher (Claude Code: `stable` and its manifests; Codex: the `digest` of
-    the GitHub asset), as for opencode (SEC-9b).
+    the GitHub asset), as for opencode (SEC-9b). Antigravity: the manifest of its own updater
+    (`manifests/linux_arm64_musl.json`: version, link, SHA-512). The link must be the musl arm64
+    file of the same x.y.z version in `storage.googleapis.com/antigravity-public/antigravity-cli/`.
   - Remove: deletes the program and the version file. The login and the settings stay in
-    `~/.claude` and `~/.codex`.
+    `~/.claude`, `~/.codex` and `~/.gemini`.
 - PRoot needs `ptrace`. When the system blocks it (GrapheneOS "Native code debugging" off), PRoot
   writes `ptrace(TRACEME): Operation not permitted`. The setup and the update show what to change,
   and the setup panel opens App info.
@@ -164,7 +170,9 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   (with `release-assets.githubusercontent.com`), for an update that the user starts:
   `api.github.com` (release data) and the same hosts, for the TFF model list (below), and for an
   agent install or update that the user starts: `downloads.claude.ai` (Claude Code), `github.com`
-  and `api.github.com` (Codex). No automatic update check. HTTPS only, system CAs only.
+  and `api.github.com` (Codex), `storage.googleapis.com` and
+  `antigravity-cli-auto-updater-974169037036.us-central1.run.app` (Antigravity, the second only for
+  an update). No automatic update check. HTTPS only, system CAs only.
 - TFF (`env/Tff.kt`). opencode 1.19.6 could not read the model list of a custom provider, so Automa
   gets it: `GET https://gateway.trytokenfactory.dev/v1/models` with `Authorization: Bearer
   $TFF_API_KEY`, only when the key is in `Secrets`, and only when the user saves the key, taps
@@ -204,10 +212,16 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   false`, and `sandbox_mode = "danger-full-access"` (its sandbox cannot run under PRoot, F-10).
   Codex asks before it runs commands only in an untrusted folder or for dangerous commands
   (research CX-7). It connects to OpenAI for the login and the prompts.
+- Antigravity: `AGY_CLI_DISABLE_AUTO_UPDATE=true` in the guest environment (`Env.GUEST`; only the
+  text `true` works, Antigravity CLI issue 1046). Else `agy` checks each 15 minutes and replaces its
+  own program in the background. The chat runs `agy acp --disable-telemetry`. The TUI has no
+  telemetry flag: its "Enable Telemetry" setting is in `/config`, and Antigravity keeps it with the
+  Google account. It connects to Google for the login and the prompts.
 - The agents keep their login tokens in plain files in the guest (`~/.claude/.credentials.json`,
-  `~/.codex/auth.json`), the same as `/connect` in opencode (§7).
-- Workspace trust: in the terminal, Claude Code and Codex ask before they trust a folder; a cloned
-  repository's `.claude/` or `.codex/` settings apply only after that. The chat skips these
+  `~/.codex/auth.json`, `~/.gemini/antigravity-cli/antigravity-oauth-token`: PRoot has no keyring),
+  the same as `/connect` in opencode (§7). The documents provider does not show these files.
+- Workspace trust: in the terminal, Claude Code, Codex and Antigravity ask before they trust a
+  folder; a cloned repository's `.claude/`, `.codex/` or `.agents/` settings apply only after that. The chat skips these
   questions in the agents, so it has its own trust rules (§13).
 
 ## 9. Security checklist
@@ -247,9 +261,10 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
 - Emulator: setup, a shell session, the opencode TUI.
 - Emulator: the install, Remove and install again of both agents, `claude --version`,
   `codex --version`, their first-start screens, and the link bar for both logins.
-- Unit tests (chat, §13): the three drivers with scripted agent messages (streaming, tool cards and
+- Unit tests (chat, §13): the drivers with scripted agent messages (streaming, tool cards and
   diffs, each permission answer, questions with one and more choices and an own answer, plan
-  approval, cancelled requests, the login state), the Claude trust store, forms, the Markdown
+  approval, cancelled requests, the login state), the Claude and Antigravity trust stores, the ACP
+  session modes, the Antigravity manifest, forms, the Markdown
   reader (only https links are active), the line splitter and `clean()`.
 - Emulator (Android 17, API 37), version 0.5.0: the chat starts under PRoot for the three agents
   with no login (Claude Code `initialize` with its models, the Codex trust card and `thread/start`,
@@ -296,7 +311,10 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   - Codex: `codex app-server --disable plugins` (JSON-RPC, the v2 API with `experimentalApi`,
     CX-1 to CX-3). `--disable plugins` stops the plugin request and download at the start (CX-5).
   - opencode: `opencode acp` (Agent Client Protocol, OC-3).
-- One model for the three agents (`chat/Model.kt`): rows (user, text, thinking, tool, task list,
+  - Antigravity: `agy acp --disable-telemetry` (Agent Client Protocol version 1). The ACP code is
+    one base class (`chat/AcpDriver.kt`) for opencode and Antigravity; the subclasses add the
+    command, the login text and, for opencode, the 1.x command check and the plan card.
+- One model for all agents (`chat/Model.kt`): rows (user, text, thinking, tool, task list,
   note), requests that wait for the user (permission, questions, plan), the model, mode and effort
   lists, the slash commands. The protocol code has no Android types, so that unit tests drive it
   with scripted messages.
@@ -313,19 +331,36 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   | Codex | `requestUserInput` (CX-16) | questions with one choice and an own answer (`user_note:`) |
   | opencode | `session/request_permission` (OC-8) | the options of opencode (once, always, reject) |
   | opencode | `elicitation/create` (OC-9, opencode 2.x) | questions with one or more choices and an own answer |
+  | Antigravity | `session/request_permission`, `elicitation/create` | the options of Antigravity (Allow, Deny); questions |
 
-  A plan of Codex or opencode in Plan mode ends with a local plan card: "Yes" changes to the
+  A plan of Codex or opencode in Plan mode ends with a local plan card (not for Antigravity: its
+  own requests come as cards): "Yes" changes to the
   default mode and sends "Implement the plan." (Codex) or "Do the plan." (opencode). A Codex "No"
   with a note: the note goes to Codex at once ("No and continue", a steer) or after the turn ("No
   and stop"). opencode 1.x has no question tool in ACP (OC-9): the model asks in its text. Skip
   or Stop always answers "no" or "cancel". A card of a request that the agent cancelled closes.
 - Stop: Claude `interrupt`, Codex `turn/interrupt`, opencode `session/cancel` and "cancelled" for
   its open requests.
+- Queue (`Driver.submit`): a message while the agent works, starts or waits for a card goes into a
+  queue (at most 20). The first one goes when the agent is free (no turn, no start, no open card),
+  one for each turn. A tap on a queued message puts it back into the composer; the cross removes
+  it. Stop gives all queued messages back to the composer, so that a Stop starts no new turn. The
+  app keeps the queue, not the agent: the agents do different things with a message during a turn
+  (Codex and Antigravity steer the turn with it).
+- Last choices: a model, effort or mode that the user selects with a chip is kept for the agent
+  (`Prefs`). A new chat with that agent selects each one after the start when the agent offers it,
+  the model first (the efforts and modes can depend on it). Messages wait in the queue until this
+  is done (at most 30 s). The mode `auto` (Claude Code, Codex, Antigravity) is not kept, and it
+  forgets the kept mode: a new chat, maybe in a repository that the user does not know, must not
+  run commands with no question before the user selects it again. A change by the agent (for
+  example after a plan card) is not kept.
 - Modes: Claude `default`, `acceptEdits`, `plan` and `auto` (when the model has it). No
   `bypassPermissions`: Claude Code refuses it as root (CC-19). Codex: "Ask before changes"
   (`approvalPolicy: untrusted`, each command and file change asks), "Ask only for rm -f"
   (`on-request`), "Plan" (collaboration mode `plan`); sent with each turn. opencode: its agents
-  `build` and `plan`; by default only `.env` reads ask (OC-8). The Codex mode "Ask only for rm -f"
+  `build` and `plan`; by default only `.env` reads ask (OC-8). Antigravity: its session modes
+  (`default`, `accept-edits`, `plan`, and `auto` where its sandbox can run), with `session/set_mode`
+  when no config option has the mode. The Codex mode "Ask only for rm -f"
   (`on-request`) asks almost never (CX-7, review SEC-23).
 - Trust. A cloned repository must not start programs without a decision of the user:
   - Claude Code: `-p` skips the trust question (CC-25). The chat uses the trust store of Claude
@@ -336,13 +371,20 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
     chat asks (Trust, Do not trust) and adds `[projects."<folder>"] trust_level` to
     `~/.codex/config.toml`.
   - opencode: `OPENCODE_DISABLE_PROJECT_CONFIG=1` (§8).
+  - Antigravity: `agy acp` loads the hooks, MCP servers, plugins and rules of the folder
+    (`.agents/`, `AGENTS.md`) with no trust check (Antigravity CLI issues 1449 and 1693, open on
+    2026-12-09), and has no option to turn them off. Thus the chat starts only when
+    `trustedWorkspaces` in `~/.gemini/antigravity-cli/settings.json` has the folder (only the
+    folder itself, as Antigravity matches it). Else the chat does not start, and its card opens the
+    TUI, where Antigravity asks.
 - Network: `opencode acp` opens an HTTP server on 127.0.0.1, on a random port, for its own client
   (OC-2): 1.x in the same process, 2.x in a child `opencode serve` with its own random password. For
   1.x, the chat sets a new random `OPENCODE_SERVER_PASSWORD` (32 bytes) for each start, in the
   environment. Emulator test: another UID gets 401. The opencode TUI has its own private server
   (§8). The chat itself opens no port and makes no request.
 - Login: the chat does not log in. Claude Code: `claude auth status` at the start and the error
-  texts (CC-5). Codex: `account/read` (CX-4). opencode: no model or error -32000. The card opens the
+  texts (CC-5). Codex: `account/read` (CX-4). opencode: no model or error -32000. Antigravity: error
+  -32000 ("Authentication required"). The card opens the
   TUI (the login there uses the link bar, §5), or the API keys screen for opencode.
 - Untrusted text: `clean()` removes terminal escape sequences and control characters from all agent
   and repository text, and shows bidi and zero-width characters as `<U+XXXX>` (SEC-17). Markdown
@@ -359,7 +401,7 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   closes them. User actions run in the app scope, so a turn continues when the user leaves the
   screen.
 - The terminal button of a chat opens the TUI on the same session after the first turn
-  (`claude --resume`, `codex resume`, `opencode --session`).
+  (`claude --resume`, `codex resume`, `opencode --session`, `agy --conversation`).
 - Not in this version: a list of old chats (a Claude resume does not send the old messages, CC-21),
-  images, the login in the chat, a message while a turn runs.
+  images, the login in the chat.
 

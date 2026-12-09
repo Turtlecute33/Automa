@@ -135,6 +135,8 @@ class Env(private val context: Context, private val secrets: Secrets) {
             // No update checks by gh (DESIGN §8).
             "GH_NO_UPDATE_NOTIFIER" to "1",
             "GH_NO_EXTENSION_UPDATE_NOTIFIER" to "1",
+            // No self-update of Antigravity in the background: Automa updates it (DESIGN §8). Only "true" works.
+            "AGY_CLI_DISABLE_AUTO_UPDATE" to "true",
         )
 
         /** A process with no terminal cannot answer a question: git and gh fail at once instead. */

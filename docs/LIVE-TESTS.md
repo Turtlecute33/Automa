@@ -98,4 +98,31 @@ Use a test repository. Note for each step if the card or the answer is wrong.
    Expected: a card with "Allow once", "Always allow" and "Reject".
 8. Leave the chat screen during a turn and come back. Turn the screen off for 5 minutes. Expected:
    the turn continues; the notification counts the chat; "Stop all" ends it.
+9. Select a model, an effort and Plan with the chips. Close the chat and open a new chat with the
+   same agent. Expected: the chips show the same model, effort and Plan. Select the mode Auto (or
+   "Ask only for rm -f" in Codex) and open a new chat. Expected: the default mode.
+10. During a long turn, send two messages. Expected: two "Queued" rows, and each message goes
+   after the end of the turn before it. Send one more and tap Stop. Expected: its text is back in
+   the message box, and no new turn starts. Send a message while the chat starts. Expected: it
+   goes after the start, with the kept model.
+
+## L-11 Antigravity
+
+1. Settings → Coding agents → Antigravity. Note the time of the install. In a shell: `agy --version`
+   (expected: 1.5.27) and `echo $AGY_CLI_DISABLE_AUTO_UPDATE` (expected: `true`).
+2. Repository → Antigravity terminal button. Expected: the trust question of Antigravity first.
+   Trust the folder. Log in with Google: expected "Open the link in the browser?" with a Google
+   host. Note if the login comes back by itself or asks for a code. Then in a shell:
+   `ls ~/.gemini/antigravity-cli/` (note the name of the token file) and
+   `cat ~/.gemini/antigravity-cli/settings.json` (expected: `trustedWorkspaces` has
+   `/root/repos/<name>`).
+3. In the TUI: `/config` → turn off "Enable Telemetry". Ask for a small change.
+4. Antigravity chat in a folder that you did not trust. Expected: the "does not trust this folder"
+   card, and no `agy` process (`ps` in a shell). Tap "Open the terminal", trust the folder, go back
+   and tap "New chat". Expected: the chat starts.
+5. In the trusted folder, ask for a command and a file change. Expected: permission cards with the
+   options of Antigravity. Change the mode, the model and the effort with the chips. After one
+   turn, tap the terminal button. Expected: the TUI opens the same conversation.
+6. Keep Antigravity open for 20 minutes. Expected: `ls -l /usr/local/bin/agy` shows the same time
+   (no self-update). Settings → Update. Expected: "Up to date: …, Antigravity 1.5.x".
 

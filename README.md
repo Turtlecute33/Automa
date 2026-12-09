@@ -5,7 +5,7 @@
 # Automa
 
 **AI coding agents, running on your phone.**<br>
-opencode, Claude Code and Codex in a small Linux environment with git and the GitHub CLI. All of it
+opencode, Claude Code, Codex and Antigravity in a small Linux environment with git and the GitHub CLI. All of it
 runs locally on Android. No Termux, no remote computer, no trackers.
 
 [![Android 15+](https://img.shields.io/badge/Android-15%2B-3DDC84?logo=android&logoColor=white)](#build)
@@ -28,8 +28,9 @@ Each agent has two UIs: a chat made for touch, and its own terminal UI. In the c
 request, each question with options and each plan of the agent is a card with buttons.
 
 opencode gets its AI models from Tokens for Friends (TFF), an OpenAI-compatible gateway, and shows
-only the TFF models. Claude Code and Codex are optional: install them in Settings and log in with
-your own Claude or ChatGPT account. The models run at the provider; all other parts run locally.
+only the TFF models. Claude Code, Codex and Antigravity are optional: install them in Settings and log
+in with your own Claude, ChatGPT or Google account. The models run at the provider; all other parts run
+locally.
 
 ## Features
 
@@ -37,13 +38,15 @@ your own Claude or ChatGPT account. The models run at the provider; all other pa
   command and file change as a card (tap it for the output and the diff), and the task list. Each
   request of the agent is a card: Yes, "do not ask again" rules, No with a note for the agent;
   questions with one or more options and an own answer; plan approval. Chips change the model, the
-  mode (for example Plan) and the effort. Stop ends the turn. The terminal button opens the same
-  session in the terminal UI of the agent.
+  mode (for example Plan) and the effort; the next chat with the same agent starts with them (not
+  with a mode that runs commands with no question). A message while the agent works waits in a
+  queue and goes when the turn ends. Stop ends the turn and gives the queued messages back to the
+  message box. The terminal button opens the same session in the terminal UI of the agent.
 - **The real opencode**: the official opencode build for Linux arm64, in the chat or in its own
   terminal. When opencode stops in the terminal, a shell stays open in the same folder.
-- **Claude Code and Codex**: Settings → Coding agents installs them on demand (each one is a
-  download of about 100 MB, and about 290 MB on the phone). Then the repository sheet opens
-  them. Log in with your account at the first start: Automa shows the login link and opens the
+- **Claude Code, Codex and Antigravity**: Settings → Coding agents installs them on demand (each
+  one is a download of about 100 MB, and about 290 MB on the phone). Then the repository sheet opens
+  them. Antigravity is the Antigravity CLI of Google (`agy`). Log in with your account at the first start: Automa shows the login link and opens the
   browser after a tap. Select the model with `/model`. Remove deletes the program; your login
   stays.
 - **Tokens for Friends**: add `TFF_API_KEY` in API keys. Automa gets the TFF model list and gives
@@ -65,8 +68,8 @@ your own Claude or ChatGPT account. The models run at the provider; all other pa
   when you go to another app (for example to the browser for the login).
 - **API keys**: keep provider keys (for example `TFF_API_KEY`) encrypted in the app. Each new
   session gets them as environment variables.
-- **Update**: Settings → Update installs the newest opencode 2.x release, the newest Claude Code and
-  Codex (when installed) and the newest Alpine packages (git, gh and the other tools). It runs only
+- **Update**: Settings → Update installs the newest opencode 2.x release, the newest Claude Code,
+  Codex and Antigravity (when installed) and the newest Alpine packages (git, gh and the other tools). It runs only
   when you tap it.
 - **App lock**: fingerprint, face or screen lock.
 
@@ -81,6 +84,9 @@ your own Claude or ChatGPT account. The models run at the provider; all other pa
 - Claude Code and Codex: the install has pinned SHA-256 digests (Claude Code 2.1.311, Codex
   0.169.0). An update takes the newest stable release with the SHA-256 of the publisher (the Claude
   Code manifest, the GitHub digest for Codex).
+- Antigravity: the install has a pinned SHA-512 (Antigravity CLI 1.5.27). An update takes the release
+  of the Google manifest with its SHA-512, and only a link to the musl arm64 file of that version in
+  Google storage. `AGY_CLI_DISABLE_AUTO_UPDATE=true` stops its own update in the background.
 - Links from programs (the agent logins): Automa shows the host and opens the browser only after a
   tap. Only https links.
 - Codex runs with `sandbox_mode = "danger-full-access"`, because its Linux sandbox cannot run under
@@ -89,6 +95,8 @@ your own Claude or ChatGPT account. The models run at the provider; all other pa
 - Chat and trust: a cloned repository cannot start programs (hooks, MCP servers, project settings)
   before you trust it. Claude Code uses the trust that you gave in its terminal UI; until then the
   chat loads no project settings. Codex asks in the chat before its first start in a folder.
+  `agy acp` loads the hooks and MCP servers of a repository (`.agents/`) with no trust question, so
+  the Antigravity chat starts only in a folder that you trusted in the Antigravity terminal UI.
 - The opencode chat (`opencode acp`) has a server on 127.0.0.1 inside. It gets a new random password
   at each start (opencode 2.x makes it; for 1.x, Automa gives it), so other apps on the phone cannot
   use it. The chat itself opens no port.
@@ -119,7 +127,7 @@ Limits:
 - The programs in a session can read the secrets in their environment, the same as on a computer.
   Keys that you add with `/connect` in opencode go into a plain file in app storage
   (`~/.local/share/opencode`). Use the API keys screen of Automa for encrypted keys. The logins of
-  Claude Code and Codex are also plain files (`~/.claude`, `~/.codex`).
+  Claude Code, Codex and Antigravity are also plain files (`~/.claude`, `~/.codex`, `~/.gemini`).
 - The guest sends DNS queries without encryption. Automa gives it the same DNS servers as Android:
   the Private DNS server in strict mode, else the servers of the network or the VPN
   ([research F-5](docs/research/feasibility.md)).
@@ -140,7 +148,9 @@ opencode starts with these defaults (you can change them in `~/.config/opencode/
 - no share links (`"share": "disabled"`), no update check, no free OpenCode Zen models;
 - no model list from models.dev (opencode uses its built-in list);
 - Claude Code: `CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC=1` (no telemetry, error reports or
-  self-update). Codex (`~/.codex/config.toml`): no analytics, no feedback upload, no update check;
+  self-update). Codex (`~/.codex/config.toml`): no analytics, no feedback upload, no update check.
+  Antigravity: no self-update; the chat starts with `--disable-telemetry`. Its terminal UI has no such
+  option: turn off "Enable Telemetry" in `/config` (Antigravity keeps it with your Google account);
 - only the TFF provider (`"enabled_providers": ["tff"]`). Automa writes the TFF provider and its
   models to the managed config `/etc/opencode/opencode.json`. To use other providers, remove
   `enabled_providers` from `~/.config/opencode/opencode.json`;
@@ -159,6 +169,8 @@ The app connects to:
 | `github.com`, `api.github.com` | Codex install and update (only when you tap them) |
 | `claude.com`, `platform.claude.com`, `api.anthropic.com` | Claude Code: login and each prompt |
 | `auth.openai.com`, `chatgpt.com` | Codex: login and each prompt |
+| `storage.googleapis.com`, `antigravity-cli-auto-updater-974169037036.us-central1.run.app` | Antigravity install and update (only when you tap them) |
+| `accounts.google.com`, `oauth2.googleapis.com`, other Google hosts (`*.googleapis.com`) | Antigravity: login and each prompt |
 | `gateway.trytokenfactory.dev` | The TFF model list (when you save `TFF_API_KEY`, tap reload, or the setup runs), and each prompt in opencode |
 
 Settings › Support has links to donate and to the developer on X and Nostr. They open in your
@@ -217,10 +229,10 @@ model list), `apk upgrade` and `apk add`, download opencode. Details: [docs/DESI
 
 ```
 app/src/main/kotlin/app/automa/
-  env/      Pins, Setup, Env (PRoot command), Agents (Claude Code, Codex), Tff (model list), Tar,
+  env/      Pins, Setup, Env (PRoot command), Agents (Claude Code, Codex, Antigravity), Tff (model list), Tar,
             Download, Dns, Tree
   term/     Sessions, SessionService, Look (colours and font), Links (xdg-open)
-  chat/     Pipe (JSON lines), Rpc, Model, Claude, Codex and opencode drivers, Chats
+  chat/     Pipe (JSON lines), Rpc, Model, Claude and Codex drivers, ACP drivers (opencode, Antigravity), Chats
   git/      GitHub (device flow with gh), Repos
   data/     Vault, Secrets, Prefs
   files/    HomeProvider (documents provider)
@@ -237,7 +249,8 @@ docs/                             DESIGN.md, research/, review/, LIVE-TESTS.md
 
 - Unit tests: tar reader (unsafe names, links, pax and GNU names), clone sources, gh output, setup
   plan, version order, release data, secret names, resolv.conf, /proc parent PIDs, TFF model list,
-  the three chat protocols (scripted messages), the Markdown reader and the line splitter.
+  the chat protocols (scripted messages), the Antigravity manifest and trust, the Markdown reader and
+  the line splitter.
 - An independent privacy and security review: [docs/review/privacy-security.md](docs/review/privacy-security.md).
 - Emulator (AOSP API 35, arm64, 4 KB pages), debug and release (R8) builds: setup, clone of a
   public repository, the opencode TUI (keys, Ctrl+P, Esc), a shell, the session notification and
@@ -261,6 +274,8 @@ docs/                             DESIGN.md, research/, review/, LIVE-TESTS.md
   agent with no crash; a 600-item Markdown list shows as plain text; 39 KB of terminal replies to a
   program that reads nothing give no "App not responding"; the Codex chat and the Codex and opencode
   terminal UIs start.
+- Version 0.7.0: unit tests only for Antigravity (the manifest, the trust check, the ACP session
+  modes and the login card). Not tested yet: Antigravity under PRoot on a phone (live test L-11).
 - Not tested yet: chat turns with a real agent (live test L-10), the TFF model list with a real key, the Claude Code and Codex logins and tasks,
   the clone of more than one repository (it needs a GitHub login), GitHub login, push (live tests for the owner,
   [docs/LIVE-TESTS.md](docs/LIVE-TESTS.md)), and the behaviour on a Pixel with GrapheneOS.
@@ -274,10 +289,10 @@ Automa is free software under the [GNU General Public License v3.0](LICENSE). It
 packages, the Termux terminal-emulator and terminal-view (Apache-2.0), and the JetBrains Mono font
 (OFL-1.1, `docs/licences/`). The app uses AndroidX, Jetpack Compose and Kotlin coroutines
 (Apache-2.0), and Material Symbols icons (Apache-2.0). Alpine Linux, opencode, git and the GitHub CLI
-download at setup, Claude Code and Codex download when you install them; they have their own
+download at setup, Claude Code, Codex and Antigravity download when you install them; they have their own
 licences.
 
 ---
 
 <sub>Automa is an independent project. It is not affiliated with opencode, Anomaly, Anthropic,
-OpenAI, Tokens for Friends, Termux, Alpine Linux or GitHub.</sub>
+OpenAI, Google, Tokens for Friends, Termux, Alpine Linux or GitHub.</sub>

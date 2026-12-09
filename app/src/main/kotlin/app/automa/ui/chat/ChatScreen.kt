@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
@@ -20,6 +21,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
@@ -62,7 +64,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.automa.app
 import app.automa.chat.ChatState
 import app.automa.chat.ChatTab
+import app.automa.chat.MAX_QUEUE
 import app.automa.chat.Option
+import app.automa.chat.Queued
 import app.automa.chat.Setting
 import app.automa.chat.clean
 import app.automa.env.Agent
@@ -114,7 +118,7 @@ fun ChatScreen(id: Int, nav: Navigator) {
                 if (state.busy && state.asks.isEmpty()) item(key = "working") { Working() }
                 state.login?.let { reason ->
                     item(key = "login") {
-                        // opencode needs a TFF key (API keys); Claude Code and Codex log in in their terminal UI.
+                        // opencode needs a TFF key (API keys); the other agents log in (and Antigravity trusts) in their terminal UI.
                         if (tab.agent == Agent.Opencode) LoginCard(reason, "Open API keys") { nav.go(Route.Keys) }
                         else LoginCard(reason, "Open the terminal", ::terminal)
                     }
@@ -138,23 +142,34 @@ fun ChatScreen(id: Int, nav: Navigator) {
             })
         } else {
             Settings(state, onPick = { picking = it })
+            Queue(
+                state.queue,
+                onEdit = { queued ->
+                    driver.unqueue(queued.key)
+                    text = join(listOf(text, queued.text))
+                },
+                onRemove = { driver.unqueue(it.key) },
+            )
             Commands(text, state.commands) { text = it }
             Composer(
                 text = text,
                 onText = { text = it },
                 busy = state.busy,
-                ready = !state.starting && state.asks.isEmpty(),
+                // A message while the agent works (or starts, or waits for a card) goes into the queue.
+                ready = state.queue.size < MAX_QUEUE,
                 agent = tab.agent.label,
                 onSend = {
                     val message = text.trim()
                     if (message.isNotEmpty()) {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         text = ""
-                        scope.launch { driver.send(message) }
+                        scope.launch { driver.submit(message) }
                     }
                 },
                 onStop = {
                     haptic.performHapticFeedback(HapticFeedbackType.Reject)
+                    // The queued messages go back into the composer: a Stop must not start the next turn.
+                    text = join(driver.drain() + text)
                     scope.launch { driver.interrupt() }
                 },
             )
@@ -169,6 +184,8 @@ fun ChatScreen(id: Int, nav: Navigator) {
         }
         OptionSheet(setting, current, options, onDismiss = { picking = null }) { option ->
             picking = null
+            // The next chats with this agent start with this choice.
+            app.prefs.setChoice(tab.agent, setting, option.id)
             scope.launch { driver.select(setting, option.id) }
         }
     }
@@ -277,6 +294,37 @@ private fun Commands(text: String, commands: List<Option>, onPick: (String) -> U
     }
 }
 
+/** The messages that wait for the agent, oldest first: a tap puts one back into the composer, the cross removes it. */
+@Composable
+private fun Queue(queue: List<Queued>, onEdit: (Queued) -> Unit, onRemove: (Queued) -> Unit) {
+    if (queue.isEmpty()) return
+    Column(
+        Modifier.fillMaxWidth().heightIn(max = 168.dp).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp),
+    ) {
+        queue.forEach { queued ->
+            key(queued.key) {
+                Surface(
+                    onClick = { onEdit(queued) },
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier.fillMaxWidth(),
+                ) {
+                    Row(Modifier.padding(start = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Queued", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.primary)
+                        Spacer(Modifier.size(8.dp))
+                        Text(queued.text, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                        IconButton(onClick = { onRemove(queued) }) { Icon(Icons.Close, "Remove from the queue") }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/** The texts as one composer text, with an empty line between them. */
+private fun join(texts: List<String>) = texts.filter { it.isNotBlank() }.joinToString("\n\n").take(MAX_MESSAGE)
+
 @Composable
 private fun Composer(text: String, onText: (String) -> Unit, busy: Boolean, ready: Boolean, agent: String, onSend: () -> Unit, onStop: () -> Unit) {
     Row(Modifier.fillMaxWidth().padding(8.dp), verticalAlignment = Alignment.Bottom) {
@@ -296,10 +344,15 @@ private fun Composer(text: String, onText: (String) -> Unit, busy: Boolean, read
             )
         }
         Spacer(Modifier.size(8.dp))
+        // While the agent works: Send puts the message into the queue, Stop stays.
+        if (!busy || text.isNotBlank()) {
+            FilledIconButton(onClick = onSend, enabled = ready && text.isNotBlank(), modifier = Modifier.size(52.dp)) {
+                Icon(Icons.ArrowUp, if (busy) "Queue" else "Send")
+            }
+        }
         if (busy) {
+            if (text.isNotBlank()) Spacer(Modifier.size(8.dp))
             FilledTonalIconButton(onClick = onStop, modifier = Modifier.size(52.dp)) { Icon(Icons.Stop, "Stop") }
-        } else {
-            FilledIconButton(onClick = onSend, enabled = ready && text.isNotBlank(), modifier = Modifier.size(52.dp)) { Icon(Icons.ArrowUp, "Send") }
         }
     }
 }

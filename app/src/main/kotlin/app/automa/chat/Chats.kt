@@ -2,6 +2,7 @@ package app.automa.chat
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import app.automa.data.Prefs
 import app.automa.env.Agent
 import app.automa.env.Env
 import app.automa.term.SessionService
@@ -24,7 +25,7 @@ data class ChatTab(val id: Int, val title: String, val dir: String, val agent: A
  * The open chats (DESIGN §13). Each agent runs in the app scope, so that it continues when the user goes to another
  * screen; [SessionService] keeps the app in the foreground while a chat is open. Main thread only.
  */
-class Chats(private val context: Context, private val env: Env, private val scope: CoroutineScope) {
+class Chats(private val context: Context, private val env: Env, private val prefs: Prefs, private val scope: CoroutineScope) {
     private class Item(val tab: ChatTab, val driver: Driver, val job: Job)
 
     private val items = mutableListOf<Item>()
@@ -39,7 +40,10 @@ class Chats(private val context: Context, private val env: Env, private val scop
             Agent.Claude -> ClaudeDriver(dir, guest)
             Agent.Codex -> CodexDriver(dir, guest)
             Agent.Opencode -> OpencodeDriver(dir, guest)
+            Agent.Antigravity -> AntigravityDriver(dir, guest)
         }
+        // The model, effort and mode of the last chat with this agent (DESIGN §13).
+        driver.defaults = prefs.choices(agent)
         val tab = ChatTab(nextId++, "${dir.substringAfterLast('/')} · ${agent.label}", dir, agent)
         val job = scope.launch {
             try {

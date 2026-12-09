@@ -217,7 +217,7 @@ fun SettingsScreen(nav: Navigator) {
             item(key = "about") {
                 Text(
                     "Automa ${BuildConfig.VERSION_NAME} · GPL-3.0. PRoot (GPL-2.0), talloc (LGPL-3.0), Termux terminal " +
-                        "(Apache-2.0), JetBrains Mono (OFL-1.1). Alpine Linux, opencode, Claude Code and Codex have their own licences.",
+                        "(Apache-2.0), JetBrains Mono (OFL-1.1). Alpine Linux, opencode, Claude Code, Codex and Antigravity have their own licences.",
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(16.dp),
                 )
@@ -283,6 +283,7 @@ private fun LinkRow(title: String, text: String, icon: ImageVector, url: String)
 private fun size(agent: Agent) = when (agent) {
     Agent.Claude -> "download 101 MB, 290 MB on the phone"
     Agent.Codex -> "download 86 MB, 290 MB on the phone"
+    Agent.Antigravity -> "download 96 MB, 275 MB on the phone"
     Agent.Opencode -> ""
 }
 
