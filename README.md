@@ -99,7 +99,8 @@ locally.
   the Antigravity chat starts only in a folder that you trusted in the Antigravity terminal UI.
 - The opencode chat (`opencode acp`) has a server on 127.0.0.1 inside. It gets a new random password
   at each start (opencode 2.x makes it; for 1.x, Automa gives it), so other apps on the phone cannot
-  use it. The chat itself opens no port.
+  use it. Antigravity (chat and terminal UI) also has a server on 127.0.0.1: Automa gives it a random
+  token at each app start, so it refuses other apps (HTTP 401). The chat itself opens no port.
 - The GitHub token and the API keys are encrypted with an AES-256-GCM key in the Android Keystore
   (StrongBox when available). The APK has no OAuth client ID and no API key.
 - git uses the GitHub CLI as its credential helper, so the token is never in `.git/config` or in a
@@ -274,8 +275,13 @@ docs/                             DESIGN.md, research/, review/, LIVE-TESTS.md
   agent with no crash; a 600-item Markdown list shows as plain text; 39 KB of terminal replies to a
   program that reads nothing give no "App not responding"; the Codex chat and the Codex and opencode
   terminal UIs start.
-- Version 0.7.0: unit tests only for Antigravity (the manifest, the trust check, the ACP session
-  modes and the login card). Not tested yet: Antigravity under PRoot on a phone (live test L-11).
+- Emulator (Android 17, API 37), version 0.7.0: the Antigravity install (pinned SHA-512),
+  `agy --version` under PRoot, no self-update, the "does not trust this folder" card with no `agy`
+  process, the chat start in a trusted folder (made-up trust entry) and its login card, and the
+  Antigravity loopback ports refuse other apps (HTTP 401) for the chat and the terminal UI. Unit
+  tests: the manifest, the trust check, the ACP session modes and the login card.
+- Not tested yet: Antigravity with a Google login (the trust question, a turn, the permission
+  cards; live test L-11).
 - Not tested yet: chat turns with a real agent (live test L-10), the TFF model list with a real key, the Claude Code and Codex logins and tasks,
   the clone of more than one repository (it needs a GitHub login), GitHub login, push (live tests for the owner,
   [docs/LIVE-TESTS.md](docs/LIVE-TESTS.md)), and the behaviour on a Pixel with GrapheneOS.

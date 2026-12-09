@@ -321,6 +321,28 @@ FIX: `terminal()` gives a command line only when the id matches `[A-Za-z0-9_-]{1
 VERIFY: unit test: a `thread/start` answer with the id `x;id`: `terminal()` is null.
 STATUS: Fixed in 0.5.0: `safe(id)` (`[A-Za-z0-9_-]{1,128}`) before an id goes into `terminal()`. Unit test `onlySafeIdsGoIntoACommandLine`.
 
+## SEC-26 [High] [fixed] The local server of Antigravity answers each app on the phone
+
+PROBLEM: `agy` (the TUI) and `agy acp` (the chat) start a "language server" in the same process,
+on two random ports of 127.0.0.1 (HTTP and HTTPS). With no token, it answers each caller. Loopback
+is not private on Android: each app with the `INTERNET` permission can scan the ports and call the
+RPCs (`exa.language_server_pb.LanguageServerService/…`; the program has method names for
+conversations, messages to the agent and commands). Emulator, 0.7.0 before the fix, a call from the
+adb shell UID with no header: `Heartbeat`, `GetStatus`, `GetUserStatus` and
+`GetAllCascadeTrajectories` give HTTP 200 (with no login; the other methods were not called). Antigravity
+gives the address and a token to the commands of the agent (`ANTIGRAVITY_LS_ADDRESS`,
+`ANTIGRAVITY_CSRF_TOKEN`), but the server does not ask for the token by default. The same class as
+the opencode 1.x port (DESIGN §13).
+FIX: `ANTIGRAVITY_SERVER_CSRF_TOKEN` in `Env.GUEST`: 32 bytes from `SecureRandom`, new for each
+start of Automa, in the environment only (not in argv, a file or a log). Then the server refuses a
+request with no token or a wrong token. In the base environment, not in the driver: the TUI and an
+`agy` from a shell also get it. Guest programs can read it, but they have the same UID.
+VERIFY: emulator (API 37), 0.7.0 with the fix, from the adb shell UID: each call above gives HTTP
+401 ("missing CSRF token", "invalid CSRF token") on the HTTP and the HTTPS port, for the chat and
+for the TUI; the right token gives 200. The chat still gets its login card (`session/new`, -32000),
+the TUI shows its login screen, and its log has no token error.
+STATUS: Fixed in 0.7.0. Not tested: a turn with a Google login and the token (live test L-11).
+
 ## Checked and correct (chat)
 
 2026-11-18, the native chat (DESIGN §13):

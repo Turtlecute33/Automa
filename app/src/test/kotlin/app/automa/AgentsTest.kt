@@ -2,6 +2,7 @@ package app.automa
 
 import app.automa.env.Agent
 import app.automa.env.Agents
+import app.automa.env.Env
 import app.automa.env.Pins
 import app.automa.env.Setup
 import app.automa.term.Links
@@ -10,6 +11,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 /** The agent downloads (DESIGN §3) and the links from guest programs (DESIGN §5). Made-up data. */
 class AgentsTest {
@@ -49,6 +51,12 @@ class AgentsTest {
         assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("1.5.27-", "1.5.27-1/../"))) }
         assertFailsWith<IOException> { Agents.agy(json(sha512 = sha)) }
         assertFailsWith<IOException> { Agents.agy("<html>") }
+    }
+
+    @Test
+    fun antigravityServerToken() {
+        // The local server of Antigravity refuses other apps only with this token: 32 random bytes (review SEC-26).
+        assertTrue(Regex("[A-Za-z0-9_-]{43}").matches(Env.GUEST.getValue("ANTIGRAVITY_SERVER_CSRF_TOKEN")))
     }
 
     @Test

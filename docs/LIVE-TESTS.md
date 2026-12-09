@@ -110,9 +110,10 @@ Use a test repository. Note for each step if the card or the answer is wrong.
 
 1. Settings → Coding agents → Antigravity. Note the time of the install. In a shell: `agy --version`
    (expected: 1.5.27) and `echo $AGY_CLI_DISABLE_AUTO_UPDATE` (expected: `true`).
-2. Repository → Antigravity terminal button. Expected: the trust question of Antigravity first.
-   Trust the folder. Log in with Google: expected "Open the link in the browser?" with a Google
-   host. Note if the login comes back by itself or asks for a code. Then in a shell:
+2. Repository → Antigravity terminal button. Expected: "Select login method" first (emulator test,
+   0.7.0). Log in with Google: expected "Open the link in the browser?" with a Google
+   host. Note if the login comes back by itself or asks for a code. Expected then: the trust
+   question of Antigravity. Trust the folder. Then in a shell:
    `ls ~/.gemini/antigravity-cli/` (note the name of the token file) and
    `cat ~/.gemini/antigravity-cli/settings.json` (expected: `trustedWorkspaces` has
    `/root/repos/<name>`).
@@ -123,6 +124,9 @@ Use a test repository. Note for each step if the card or the answer is wrong.
 5. In the trusted folder, ask for a command and a file change. Expected: permission cards with the
    options of Antigravity. Change the mode, the model and the effort with the chips. After one
    turn, tap the terminal button. Expected: the TUI opens the same conversation.
-6. Keep Antigravity open for 20 minutes. Expected: `ls -l /usr/local/bin/agy` shows the same time
+6. With the token for its local server (review SEC-26), note if a turn, a command of the agent
+   and `/mcp` in the TUI work as before. In a shell: `echo ${#ANTIGRAVITY_SERVER_CSRF_TOKEN}`
+   (expected: 43).
+7. Keep Antigravity open for 20 minutes. Expected: `ls -l /usr/local/bin/agy` shows the same time
    (no self-update). Settings → Update. Expected: "Up to date: …, Antigravity 1.5.x".
 

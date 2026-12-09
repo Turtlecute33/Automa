@@ -11,6 +11,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.security.SecureRandom
+import java.util.Base64
 import java.util.UUID
 
 /**
@@ -137,6 +139,9 @@ class Env(private val context: Context, private val secrets: Secrets) {
             "GH_NO_EXTENSION_UPDATE_NOTIFIER" to "1",
             // No self-update of Antigravity in the background: Automa updates it (DESIGN §8). Only "true" works.
             "AGY_CLI_DISABLE_AUTO_UPDATE" to "true",
+            // Antigravity (the chat and the TUI) opens a server on two loopback ports that answers each app with no
+            // token, unless this is set (DESIGN §8, review SEC-26). 32 random bytes, new for each start of Automa.
+            "ANTIGRAVITY_SERVER_CSRF_TOKEN" to ByteArray(32).also(SecureRandom()::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) },
         )
 
         /** A process with no terminal cannot answer a question: git and gh fail at once instead. */

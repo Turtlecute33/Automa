@@ -217,6 +217,12 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   own program in the background. The chat runs `agy acp --disable-telemetry`. The TUI has no
   telemetry flag: its "Enable Telemetry" setting is in `/config`, and Antigravity keeps it with the
   Google account. It connects to Google for the login and the prompts.
+- Antigravity local server: `agy` and `agy acp` open a "language server" on two random ports of
+  127.0.0.1 (HTTP and HTTPS) for their own client. With no token, it answers each app on the phone
+  (review SEC-26). `ANTIGRAVITY_SERVER_CSRF_TOKEN` in the guest environment (`Env.GUEST`, 32 random
+  bytes, new for each start of Automa) makes it refuse a request with no token or a wrong token
+  (HTTP 401). The variable is in the base environment, so the chat, the TUI and an `agy` that the
+  user starts in a shell all have it.
 - The agents keep their login tokens in plain files in the guest (`~/.claude/.credentials.json`,
   `~/.codex/auth.json`, `~/.gemini/antigravity-cli/antigravity-oauth-token`: PRoot has no keyring),
   the same as `/connect` in opencode (§7). The documents provider does not show these files.
@@ -283,6 +289,13 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   in about 2 s with no crash; a list of 600 items shows as plain text; 39 KB of replies to terminal
   queries from a raw-mode program that reads nothing give no ANR; the Codex chat (with the
   `CODEX_HOME` check), the Codex TUI (`--disable plugins`) and the opencode TUI start.
+- Emulator (Android 17, API 37), version 0.7.0: the Antigravity install from Settings (the pinned
+  SHA-512 is the one of the Google manifest), `agy --version` (1.5.27) under PRoot, "Auto-update
+  disabled via environment variable" in its log, file-based token storage (no D-Bus), the "does not
+  trust this folder" card with no `agy` process, the chat start with a made-up `trustedWorkspaces`
+  entry (`initialize`, `session/new`, the login card after -32000), the TUI login screen, and the
+  loopback ports of the chat and the TUI: HTTP 401 for another UID with the token of §8 (HTTP 200
+  before, review SEC-26). In the TUI, the login question comes before the trust question.
 - Not tested by Claude: GitHub login, push, AI providers and the agent logins (live tests for the owner,
   `docs/LIVE-TESTS.md`), each chat card with a real agent turn (L-10), behaviour on the Pixel.
 
@@ -381,7 +394,8 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   (OC-2): 1.x in the same process, 2.x in a child `opencode serve` with its own random password. For
   1.x, the chat sets a new random `OPENCODE_SERVER_PASSWORD` (32 bytes) for each start, in the
   environment. Emulator test: another UID gets 401. The opencode TUI has its own private server
-  (§8). The chat itself opens no port and makes no request.
+  (§8). `agy acp` also opens loopback ports: they need the token of §8 (emulator test: another UID
+  gets 401). The chat itself opens no port and makes no request.
 - Login: the chat does not log in. Claude Code: `claude auth status` at the start and the error
   texts (CC-5). Codex: `account/read` (CX-4). opencode: no model or error -32000. Antigravity: error
   -32000 ("Authentication required"). The card opens the
