@@ -7,6 +7,8 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
 import java.net.URI
+import java.nio.file.Files
+import java.nio.file.StandardOpenOption
 import java.security.MessageDigest
 import javax.net.ssl.HttpsURLConnection
 
@@ -32,7 +34,10 @@ object Download {
                 if (total > maxBytes) throw IOException("File too large")
                 var done = 0L
                 connection.inputStream.use { input ->
-                    part.outputStream().use { out ->
+                    // A new file only: a guest program can put a link or a FIFO at this path (an agent download is in the
+                    // guest /tmp). A write through a link goes out of the guest, and a FIFO waits for ever.
+                    Files.deleteIfExists(part.toPath())
+                    Files.newOutputStream(part.toPath(), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE).use { out ->
                         val buf = ByteArray(256 shl 10)
                         while (true) {
                             ensureActive()

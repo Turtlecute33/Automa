@@ -341,7 +341,9 @@ VERIFY: emulator (API 37), 0.7.0 with the fix, from the adb shell UID: each call
 401 ("missing CSRF token", "invalid CSRF token") on the HTTP and the HTTPS port, for the chat and
 for the TUI; the right token gives 200. The chat still gets its login card (`session/new`, -32000),
 the TUI shows its login screen, and its log has no token error.
-STATUS: Fixed in 0.7.0. Not tested: a turn with a Google login and the token (live test L-11).
+STATUS: Fixed in 0.7.0. Emulator, 0.7.1, with a scripted model: chat turns, a command, a file write
+and a question work with the token. Not tested: a turn with a Google login and `/mcp` in the TUI
+(live test L-11).
 
 ## Checked and correct (chat)
 

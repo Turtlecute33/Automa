@@ -26,15 +26,15 @@ data class ChatTab(val id: Int, val title: String, val dir: String, val agent: A
  * screen; [SessionService] keeps the app in the foreground while a chat is open. Main thread only.
  */
 class Chats(private val context: Context, private val env: Env, private val prefs: Prefs, private val scope: CoroutineScope) {
-    private class Item(val tab: ChatTab, val driver: Driver, val job: Job)
+    private class Item(val tab: ChatTab, val driver: Driver, val job: Job, val draft: String)
 
     private val items = mutableListOf<Item>()
     private val _tabs = MutableStateFlow<List<ChatTab>>(emptyList())
     val tabs: StateFlow<List<ChatTab>> = _tabs.asStateFlow()
     private var nextId = 1
 
-    /** Starts [agent] in the guest folder [dir] and returns the chat id. */
-    fun open(dir: String, agent: Agent): Int {
+    /** Starts [agent] in the guest folder [dir] and returns the chat id. [draft] is the first text of its composer. */
+    fun open(dir: String, agent: Agent, draft: String = ""): Int {
         val guest = EnvGuest(env)
         val driver = when (agent) {
             Agent.Claude -> ClaudeDriver(dir, guest)
@@ -53,12 +53,15 @@ class Chats(private val context: Context, private val env: Env, private val pref
                 SessionService.sync(context)
             }
         }
-        items += Item(tab, driver, job)
+        items += Item(tab, driver, job, draft)
         publish()
         return tab.id
     }
 
     fun driver(id: Int): Driver? = items.firstOrNull { it.tab.id == id }?.driver
+
+    /** The first composer text of the chat: the queued messages of the chat that it replaced ([restart]). */
+    fun draft(id: Int): String = items.firstOrNull { it.tab.id == id }?.draft.orEmpty()
 
     /** The open chats whose agent has not ended. */
     fun running() = items.count { it.driver.state.value.ended == null }
@@ -73,11 +76,15 @@ class Chats(private val context: Context, private val env: Env, private val pref
         publish()
     }
 
-    /** Closes the chat and opens a new one with the same agent and folder (for example after a login). */
+    /**
+     * Closes the chat and opens a new one with the same agent and folder (for example after a login). The messages
+     * that waited in the queue go to the composer of the new chat: an agent that ended must not lose them.
+     */
     fun restart(id: Int): Int? {
-        val tab = items.firstOrNull { it.tab.id == id }?.tab ?: return null
+        val item = items.firstOrNull { it.tab.id == id } ?: return null
+        val left = item.driver.drain().filter { it.isNotBlank() }.joinToString("\n\n")
         close(id)
-        return open(tab.dir, tab.agent)
+        return open(item.tab.dir, item.tab.agent, left)
     }
 
     fun closeAll() = items.map { it.tab.id }.forEach(::close)

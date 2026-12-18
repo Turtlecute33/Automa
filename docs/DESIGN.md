@@ -71,12 +71,16 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
     tar.gz file in Google storage with one static musl program (`antigravity`) and a pinned
     SHA-512 (Google gives no SHA-256; `Download` selects the algorithm from the length of the
     digest); the tar reader extracts only the program. A rename puts it in `/usr/local/bin`, with a
-    version file `/etc/automa-<command>`.
+    version file `/etc/automa-<command>`. The download is in the guest `/tmp`, where a guest program
+    can put a link or a FIFO: `Download` deletes the path and makes a new file (`CREATE_NEW`).
+    `check()` deletes at the app start what a stopped install left.
   - Update (Settings → Update): each installed agent goes to its newest stable release, with the
     SHA-256 from the publisher (Claude Code: `stable` and its manifests; Codex: the `digest` of
     the GitHub asset), as for opencode (SEC-9b). Antigravity: the manifest of its own updater
     (`manifests/linux_arm64_musl.json`: version, link, SHA-512). The link must be the musl arm64
     file of the same x.y.z version in `storage.googleapis.com/antigravity-public/antigravity-cli/`.
+    An agent whose update fails does not stop the updates of the other agents and of opencode; its
+    error shows at the end.
   - Remove: deletes the program and the version file. The login and the settings stay in
     `~/.claude`, `~/.codex` and `~/.gemini`.
 - PRoot needs `ptrace`. When the system blocks it (GrapheneOS "Native code debugging" off), PRoot
@@ -87,7 +91,10 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   deletes a leftover `rootfs.old` (review SEC-7).
 - DNS: `/etc/resolv.conf` gets the DNS servers before each start (F-5). In strict Private DNS mode,
   the addresses of the Private DNS host (from the system resolver, because the validated server
-  list is not a public API). Else the DNS servers of the active network.
+  list is not a public API). Else the DNS servers of the active network. While a session or a chat
+  is open, `SessionService` writes the file again after each change of the default network (Wi-Fi
+  to mobile data): else a program that runs keeps the servers of the old network. The write is a
+  rename, so a program never reads an empty file.
 
 ## 4. Sessions
 
@@ -217,6 +224,12 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   own program in the background. The chat runs `agy acp --disable-telemetry`. The TUI has no
   telemetry flag: its "Enable Telemetry" setting is in `/config`, and Antigravity keeps it with the
   Google account. It connects to Google for the login and the prompts.
+- Antigravity login screen: `AGY_CLI_HIDE_LOGO=true` in the guest environment. With the logo, the
+  login screen of the TUI is 37 lines: the field for the authorization code is below the screen of
+  a phone, and it scrolls only with Shift and an arrow key, which the extra keys do not have
+  (emulator test, 1.5.27). With no logo, the field shows when the keyboard is closed. The login
+  opens `accounts.google.com`; Google then shows a code on `antigravity.google/oauth-callback`, and
+  the user pastes it with the paste key.
 - Antigravity local server: `agy` and `agy acp` open a "language server" on two random ports of
   127.0.0.1 (HTTP and HTTPS) for their own client. With no token, it answers each app on the phone
   (review SEC-26). `ANTIGRAVITY_SERVER_CSRF_TOKEN` in the guest environment (`Env.GUEST`, 32 random
@@ -296,6 +309,19 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   entry (`initialize`, `session/new`, the login card after -32000), the TUI login screen, and the
   loopback ports of the chat and the TUI: HTTP 401 for another UID with the token of §8 (HTTP 200
   before, review SEC-26). In the TUI, the login question comes before the trust question.
+- Emulator (Android 17, API 37), version 0.7.1, Antigravity 1.5.27 and 1.6.0 with no Google account:
+  a made-up `GEMINI_API_KEY` and `GOOGLE_GEMINI_BASE_URL` to a scripted model on the computer make
+  `agy acp` start a session. In the chat of the app: three turns, a command with its permission
+  card, a file write with its diff, a question card with two questions (the model got the right
+  answers), the model, mode and effort chips, and the kept mode in a new chat, all with the server
+  token of §8. In the TUI (a made-up credential file, `AGY_ADC_AUTH=true`): the trust question
+  writes `trustedWorkspaces` in `settings.json` as a list of path texts, which is what the chat
+  reads. The DNS file follows a network change (Wi-Fi off and on). The Antigravity install from
+  Settings with a FIFO at the download path (no wait), no file left after it, and Settings → Update
+  to opencode 2.6.4, Claude Code 2.1.345, Codex 0.179.0 and Antigravity 1.6.0: each one runs
+  `--version` under PRoot, and the chats start (the "no model", login and trust cards). A second
+  Codex chat starts while the trust card of the first one is open, and "New chat" keeps a queued
+  message.
 - Not tested by Claude: GitHub login, push, AI providers and the agent logins (live tests for the owner,
   `docs/LIVE-TESTS.md`), each chat card with a real agent turn (L-10), behaviour on the Pixel.
 
@@ -327,6 +353,14 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   - Antigravity: `agy acp --disable-telemetry` (Agent Client Protocol version 1). The ACP code is
     one base class (`chat/AcpDriver.kt`) for opencode and Antigravity; the subclasses add the
     command, the login text and, for opencode, the 1.x command check and the plan card.
+    A text chunk goes to the row of its `messageId`. Antigravity sends no `messageId`: the chunk
+    then goes to the newest row when that row has the same kind, else to a new row, so that the
+    text after a tool or of the next turn comes below it. Question forms: the own answer of a
+    question `q` is the field `q_custom` (opencode) or `q_other` (Antigravity); the card shows the
+    `title` of an option and sends its `const`.
+  - Start limit: the start messages of Codex and of the ACP agents have 90 s, as the `initialize`
+    of Claude Code. After that the chat ends ("The agent did not answer at the start.") and the
+    agent stops, so that "Starting" does not stay for ever.
 - One model for all agents (`chat/Model.kt`): rows (user, text, thinking, tool, task list,
   note), requests that wait for the user (permission, questions, plan), the model, mode and effort
   lists, the slash commands. The protocol code has no Android types, so that unit tests drive it
@@ -359,7 +393,8 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   one for each turn. A tap on a queued message puts it back into the composer; the cross removes
   it. Stop gives all queued messages back to the composer, so that a Stop starts no new turn. The
   app keeps the queue, not the agent: the agents do different things with a message during a turn
-  (Codex and Antigravity steer the turn with it).
+  (Codex and Antigravity steer the turn with it). When a chat ends with messages in the queue,
+  "New chat" puts them into the composer of the new chat.
 - Last choices: a model, effort or mode that the user selects with a chip is kept for the agent
   (`Prefs`). A new chat with that agent selects each one after the start when the agent offers it,
   the model first (the efforts and modes can depend on it). Messages wait in the queue until this
@@ -382,7 +417,8 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
     note. The user trusts a folder in the TUI.
   - Codex: `thread/start` trusts a git repository with no question (CX-6). Before the start, the
     chat asks (Trust, Do not trust) and adds `[projects."<folder>"] trust_level` to
-    `~/.codex/config.toml`.
+    `~/.codex/config.toml`. One card at a time (a lock); a folder that has its answer starts with
+    no wait for the card of another chat.
   - opencode: `OPENCODE_DISABLE_PROJECT_CONFIG=1` (§8).
   - Antigravity: `agy acp` loads the hooks, MCP servers, plugins and rules of the folder
     (`.agents/`, `AGENTS.md`) with no trust check (Antigravity CLI issues 1449 and 1693, open on

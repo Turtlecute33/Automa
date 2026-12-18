@@ -44,13 +44,19 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
      * `thread/start` trusts a git repository with no question (research CX-6), and a trusted folder loads its
      * `.codex/` settings, which can start programs. Thus the user decides first, and Automa writes the answer. One
      * decision at a time: two chats in a new folder both wrote the table, and a table twice makes the TOML invalid.
+     * A folder that has its answer does not wait: else the open trust card of one chat stopped the start of each
+     * other Codex chat.
      */
-    override suspend fun prepare(): Boolean = TRUST_LOCK.withLock { decide() }
+    override suspend fun prepare(): Boolean = decided() || TRUST_LOCK.withLock { decide() }
+
+    private val table get() = "[projects.\"${toml(dir)}\"]"
+
+    /** The config has the answer for this folder. */
+    private fun decided() = header(guest.read(CONFIG, 1 shl 20).orEmpty(), table)
 
     private suspend fun decide(): Boolean {
-        val config = guest.read(CONFIG, 1 shl 20).orEmpty()
-        val table = "[projects.\"${toml(dir)}\"]"
-        if (header(config, table)) return true
+        // Again, with the lock: the chat that had the lock can have written the answer.
+        if (decided()) return true
         val answer = CompletableDeferred<Answer>()
         trust = answer
         ask(
@@ -73,37 +79,39 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
     override suspend fun begin() {
         // Also after an error: the composer must not stay in "Starting" (review KM-M-30).
         try {
-            rpc.call(
-                "initialize",
-                JSONObject()
-                    .put("clientInfo", JSONObject().put("name", "automa").put("title", "Automa").put("version", "1"))
-                    .put(
-                        "capabilities",
-                        JSONObject().put("experimentalApi", true)
-                            .put("optOutNotificationMethods", JSONArray(listOf("remoteControl/status/changed", "rawResponseItem/completed", "rawResponse/completed"))),
-                    ),
-            )
-            rpc.notify("initialized")
-            val account = rpc.call("account/read", JSONObject().put("refreshToken", false))
-            if (account.isNull("account") && account.optBoolean("requiresOpenaiAuth")) update { it.copy(login = LOGIN) }
-            models = rpc.call("model/list", JSONObject().put("limit", 100).put("includeHidden", false)).optJSONArray("data") ?: JSONArray()
-            val started = rpc.call(
-                "thread/start",
-                JSONObject().put("cwd", dir).put("approvalPolicy", "untrusted").put("sandbox", "danger-full-access"),
-            )
-            thread = started.optJSONObject("thread")?.str("id").orEmpty()
-            val model = started.str("model").ifEmpty { models.objects().firstOrNull { it.optBoolean("isDefault") }?.str("id") }
-            update {
-                it.copy(
-                    starting = false,
-                    session = thread,
-                    models = models.objects().map { m -> Option(m.str("id"), clean(m.str("displayName")), clean(m.str("description"))) },
-                    model = model,
-                    efforts = efforts(model),
-                    effort = started.str("reasoningEffort").ifEmpty { null } ?: default(model),
-                    modes = MODES,
-                    mode = "ask",
+            limited {
+                rpc.call(
+                    "initialize",
+                    JSONObject()
+                        .put("clientInfo", JSONObject().put("name", "automa").put("title", "Automa").put("version", "1"))
+                        .put(
+                            "capabilities",
+                            JSONObject().put("experimentalApi", true)
+                                .put("optOutNotificationMethods", JSONArray(listOf("remoteControl/status/changed", "rawResponseItem/completed", "rawResponse/completed"))),
+                        ),
                 )
+                rpc.notify("initialized")
+                val account = rpc.call("account/read", JSONObject().put("refreshToken", false))
+                if (account.isNull("account") && account.optBoolean("requiresOpenaiAuth")) update { it.copy(login = LOGIN) }
+                models = rpc.call("model/list", JSONObject().put("limit", 100).put("includeHidden", false)).optJSONArray("data") ?: JSONArray()
+                val started = rpc.call(
+                    "thread/start",
+                    JSONObject().put("cwd", dir).put("approvalPolicy", "untrusted").put("sandbox", "danger-full-access"),
+                )
+                thread = started.optJSONObject("thread")?.str("id").orEmpty()
+                val model = started.str("model").ifEmpty { models.objects().firstOrNull { it.optBoolean("isDefault") }?.str("id") }
+                update {
+                    it.copy(
+                        starting = false,
+                        session = thread,
+                        models = models.objects().map { m -> Option(m.str("id"), clean(m.str("displayName")), clean(m.str("description"))) },
+                        model = model,
+                        efforts = efforts(model),
+                        effort = started.str("reasoningEffort").ifEmpty { null } ?: default(model),
+                        modes = MODES,
+                        mode = "ask",
+                    )
+                }
             }
         } finally {
             update { it.copy(starting = false) }
@@ -415,7 +423,7 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
             "item/tool/requestUserInput" -> answers(p, answer)
             "mcpServer/elicitation/request" -> when {
                 answer is Answer.Replies -> JSONObject().put("action", "accept")
-                    .put("content", Forms.content(Forms.questions(p.optJSONObject("requestedSchema") ?: JSONObject()), answer.replies))
+                    .put("content", Forms.content(p.optJSONObject("requestedSchema") ?: JSONObject(), answer.replies))
                 pick == null || pick.choice.id == "cancel" -> JSONObject().put("action", "cancel").put("content", JSONObject.NULL)
                 else -> JSONObject().put("action", "accept").put("content", JSONObject.NULL).put(
                     "_meta",

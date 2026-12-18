@@ -187,7 +187,8 @@ fun SettingsScreen(nav: Navigator) {
                         }
                     },
                     // The app scope: the update continues when this screen closes.
-                    modifier = Modifier.clickable(enabled = setup == Setup.State.Ready && state !is Setup.Update.Running) {
+                    // Not while an agent installs: the setup lock is taken, and the tap did nothing.
+                    modifier = Modifier.clickable(enabled = setup == Setup.State.Ready && state !is Setup.Update.Running && (work == null || work?.error != null)) {
                         app.scope.launch { app.setup.update() }
                     },
                 )

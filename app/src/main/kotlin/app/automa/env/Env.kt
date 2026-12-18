@@ -49,7 +49,8 @@ class Env(private val context: Context, private val secrets: Secrets) {
         val secret = secrets.all()
         return withContext(Dispatchers.IO) {
             tmp.mkdirs()
-            Dns.write(context, file("/etc/resolv.conf"))
+            // An error here (a full disk) must not stop the start: the old servers stay.
+            runCatching { Dns.write(context, file("/etc/resolv.conf")) }
             GUEST + secret + mapOf(
                 "LD_LIBRARY_PATH" to lib,
                 "PROOT_LOADER" to "$lib/libproot-loader.so",
@@ -139,6 +140,9 @@ class Env(private val context: Context, private val secrets: Secrets) {
             "GH_NO_EXTENSION_UPDATE_NOTIFIER" to "1",
             // No self-update of Antigravity in the background: Automa updates it (DESIGN §8). Only "true" works.
             "AGY_CLI_DISABLE_AUTO_UPDATE" to "true",
+            // No logo in the Antigravity TUI: with it, the login screen is 37 lines and the field for the authorization
+            // code is below the screen of a phone (it scrolls only with Shift and an arrow key, DESIGN §8).
+            "AGY_CLI_HIDE_LOGO" to "true",
             // Antigravity (the chat and the TUI) opens a server on two loopback ports that answers each app with no
             // token, unless this is set (DESIGN §8, review SEC-26). 32 random bytes, new for each start of Automa.
             "ANTIGRAVITY_SERVER_CSRF_TOKEN" to ByteArray(32).also(SecureRandom()::nextBytes).let { Base64.getUrlEncoder().withoutPadding().encodeToString(it) },

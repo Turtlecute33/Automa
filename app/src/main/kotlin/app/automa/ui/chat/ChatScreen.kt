@@ -74,6 +74,7 @@ import app.automa.ui.Icons
 import app.automa.ui.PrivateTextInput
 import app.automa.ui.nav.Navigator
 import app.automa.ui.nav.Route
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /**
@@ -95,13 +96,18 @@ fun ChatScreen(id: Int, nav: Navigator) {
     val scope = app.scope
     val ui = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    var text by rememberSaveable(id) { mutableStateOf("") }
+    // A chat that replaced another one starts with the queued messages of that chat.
+    var text by rememberSaveable(id) { mutableStateOf(app.chats.draft(id).take(MAX_MESSAGE)) }
     var picking by remember { mutableStateOf<Setting?>(null) }
 
+    var opening by remember { mutableStateOf<Job?>(null) }
+
     fun terminal() {
+        // One session for one tap: the open can wait for a DNS lookup, and a second tap opened a second agent.
+        if (opening?.isActive == true) return
         val dir = tab.dir
         val command = driver.terminal()
-        ui.launch { nav.go(Route.Terminal(app.sessions.open(dir, tab.agent, command))) }
+        opening = ui.launch { nav.go(Route.Terminal(app.sessions.open(dir, tab.agent, command))) }
     }
 
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
@@ -124,7 +130,8 @@ fun ChatScreen(id: Int, nav: Navigator) {
                     }
                 }
                 items(state.entries.asReversed(), key = { it.key }) { EntryRow(it) }
-                if (state.starting && state.asks.isEmpty() && state.entries.isEmpty()) item(key = "starting") { Working("Starting ${tab.agent.label}…") }
+                // Also with a note on the screen (Claude Code in a folder with no trust): the start still runs.
+                if (state.starting && state.asks.isEmpty()) item(key = "starting") { Working("Starting ${tab.agent.label}…") }
             }
         }
         state.asks.firstOrNull()?.let { ask ->

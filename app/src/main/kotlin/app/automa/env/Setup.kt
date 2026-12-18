@@ -74,6 +74,11 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
         val version = withContext(Dispatchers.IO) {
             // A failed delete must not stop the start (review DS-L-19): the next check or reset deletes it again.
             runCatching { Tree.delete(old) }
+            // What a stopped agent install left (up to some hundred MB): no install runs at the app start.
+            runCatching {
+                env.file("/tmp").listFiles { file -> LEFT_DOWNLOAD.matches(file.name) }?.forEach(Tree::delete)
+                env.file("/usr/local/bin").listFiles { file -> file.name.startsWith(".automa-") }?.forEach(Tree::delete)
+            }
             _opencode.value = installedOpencode()
             agents.check()
             Tree.readSmall(marker)?.trim()?.toIntOrNull()
@@ -162,12 +167,20 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
         if (code != 0) throw IOException("apk upgrade failed (exit code $code)")
         // The installed agents: each to its newest stable release (DESIGN §3). Before opencode: when the release list
         // has no 2.x release (only the first 30 releases come), the error must not also stop the agent updates.
+        // One publisher that fails must not stop the other updates: its error shows at the end.
+        var failed: Exception? = null
         for ((agent, version) in agents.installed.value) {
-            _update.value = Update.Running("Look for a new ${agent.label}", null)
-            val newest = agents.latest(agent)
-            if (newer(newest.version, version)) {
-                _update.value = Update.Running("Update ${agent.label} to ${newest.version}", null)
-                agents.install(agent, newest)
+            try {
+                _update.value = Update.Running("Look for a new ${agent.label}", null)
+                val newest = agents.latest(agent)
+                if (newer(newest.version, version)) {
+                    _update.value = Update.Running("Update ${agent.label} to ${newest.version}", null)
+                    agents.install(agent, newest)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                if (failed == null) failed = IOException("${agent.label}: ${e.message ?: e.javaClass.simpleName}")
             }
         }
         _update.value = Update.Running("Look for a new opencode", null)
@@ -177,6 +190,7 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
         if (newer(release.version, _opencode.value)) {
             opencode(release.version, release.sha256) { _update.value = Update.Running("Download opencode ${release.version}", it) }
         }
+        failed?.let { throw it }
         val done = listOf("opencode ${_opencode.value}") + agents.installed.value.map { (agent, version) -> "${agent.label} $version" }
         _update.value = Update.Done("Up to date: ${done.joinToString(", ")}")
     }
@@ -335,6 +349,8 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
 
     companion object {
         private const val LOG_LINES = 200
+        /** An agent download in the guest /tmp ([Agents.install]). */
+        private val LEFT_DOWNLOAD = Regex("""automa-[a-z]+\.(zst|tar\.gz)(\.part)?""")
         private const val RELEASE_MAX_BYTES = 8 shl 20
 
         /** 01777: all can write, only the owner of a file can delete it. */

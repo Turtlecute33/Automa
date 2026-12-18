@@ -57,6 +57,8 @@ class AgentsTest {
     fun antigravityServerToken() {
         // The local server of Antigravity refuses other apps only with this token: 32 random bytes (review SEC-26).
         assertTrue(Regex("[A-Za-z0-9_-]{43}").matches(Env.GUEST.getValue("ANTIGRAVITY_SERVER_CSRF_TOKEN")))
+        // With the logo, the code field of the login is below the screen of a phone (emulator test, 1.5.27).
+        assertEquals("true", Env.GUEST["AGY_CLI_HIDE_LOGO"])
     }
 
     @Test

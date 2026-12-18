@@ -6,6 +6,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
@@ -86,6 +88,9 @@ abstract class Driver(val dir: String) {
 
     /** The start and the [defaults] are done: the queue can go. */
     private var started = false
+
+    /** The time limit of the start messages ([limited]). A test sets a short one. */
+    internal var startMs = START_MS
 
     /** The agent program and its arguments. */
     protected abstract fun command(): List<String>
@@ -161,7 +166,8 @@ abstract class Driver(val dir: String) {
             withContext(NonCancellable + serial) {
                 closed()
                 val exit = code
-                if (exit != null) {
+                // Not after an end with a reason ([limited]): the reason stays.
+                if (exit != null && flow.value.ended == null) {
                     val errors = clean(pipe.errors()).lines().filter { it.isNotBlank() }.takeLast(6).joinToString("\n")
                     end(if (exit == 0) "The agent ended." else "The agent ended with code $exit." + if (errors.isNotEmpty()) "\n$errors" else "")
                 }
@@ -268,6 +274,19 @@ abstract class Driver(val dir: String) {
 
     protected fun end(reason: String) = update { it.copy(ended = reason, busy = false, starting = false, asks = emptyList()) }
 
+    /**
+     * Runs the start messages [block] with a time limit: an agent that does not answer must not keep the chat in
+     * "Starting" for ever. After the limit, the chat ends and the agent stops.
+     */
+    protected suspend fun limited(block: suspend () -> Unit) {
+        try {
+            withTimeout(startMs) { block() }
+        } catch (_: TimeoutCancellationException) {
+            end("The agent did not answer at the start.")
+            withContext(Dispatchers.IO) { stop() }
+        }
+    }
+
     /** A bad message must not stop the chat: it becomes an error line. */
     private suspend fun safely(block: suspend () -> Unit) {
         try {
@@ -285,6 +304,7 @@ abstract class Driver(val dir: String) {
 
 private const val MAX_ROWS = 2000
 private const val PRESET_MS = 30_000L
+private const val START_MS = 90_000L
 
 private val ID = Regex("[A-Za-z0-9_-]{1,128}")
 

@@ -231,8 +231,7 @@ class ChatTest {
     fun aFreeListAnswerIsAList() {
         // A form field of type array with no options: opencode refuses a string there (review KM-M-37).
         val schema = JSONObject("""{"properties":{"tags":{"type":"array","title":"Tags","items":{"type":"string"}}}}""")
-        val questions = app.automa.chat.Forms.questions(schema)
-        val content = app.automa.chat.Forms.content(questions, listOf(Answer.Reply(emptyList(), "fast")))
+        val content = app.automa.chat.Forms.content(schema, listOf(Answer.Reply(emptyList(), "fast")))
         assertEquals(listOf("fast"), content.getJSONArray("tags").strings())
     }
 
@@ -534,6 +533,80 @@ class ChatTest {
         sending.join()
         assertTrue(d.state.value.asks.isEmpty())
         assertEquals("agy --conversation c0ffee-1", d.terminal())
+    }
+
+    @Test
+    fun antigravityTextWithNoMessageIdGoesBelowTheToolAndTheNextTurn() = runBlocking {
+        // The messages of agy 1.5.27 on the emulator: its chunks have no messageId, and the text after a tool starts
+        // with empty lines. All the text went into the first text row of the chat.
+        val d = AntigravityDriver(dir, FakeGuest()).wired()
+        acpStart(d, """"result":{"sessionId":"s1"}""")
+        fun text(text: String) = """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"$text"}}}}"""
+        suspend fun turn(message: String, vararg lines: String) {
+            synchronized(sent) { sent.clear() }
+            val sending = launch(kotlinx.coroutines.Dispatchers.Default) { d.send(message) }
+            val prompt = sentWith("session/prompt")
+            d.feed(*lines, """{"jsonrpc":"2.0","id":${prompt.getLong("id")},"result":{"stopReason":"end_turn"}}""")
+            sending.join()
+        }
+        turn(
+            "Run it",
+            text("I run "), text("a command."),
+            """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call","toolCallId":"t1","name":"run_command","status":"in_progress","kind":"execute","title":"echo hi","rawInput":{"CommandLine":"echo hi","WaitMsBeforeAsync":5}}}}""",
+            """{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"tool_call_update","toolCallId":"t1","status":"completed","content":[{"type":"content","content":{"type":"text","text":"hi"}}]}}}""",
+            text("\\n\\nThe command "), text("is done."),
+        )
+        turn("And now?", text("Second answer."))
+        val rows = d.state.value.entries.map {
+            when (it) {
+                is Entry.User -> "user: ${it.text}"
+                is Entry.Text -> "text: ${it.text}"
+                is Entry.Tool -> "tool: ${it.input} -> ${it.output}"
+                else -> it.toString()
+            }
+        }
+        assertEquals(
+            listOf("user: Run it", "text: I run a command.", "tool: $ echo hi -> hi", "text: The command is done.", "user: And now?", "text: Second answer."),
+            rows,
+        )
+        assertEquals(rows.size, d.state.value.entries.map { it.key }.toSet().size)
+    }
+
+    @Test
+    fun antigravityQuestionFormHasTwoQuestionsAndSendsTheValues() {
+        // The form of agy 1.5.27 (tool ask_question): the values are "1", "2", …, and the own answer is "<key>_other".
+        // Each "_other" field was a question that needed an answer, so "Send answer" stayed off.
+        val d = AntigravityDriver(dir, FakeGuest()).wired()
+        d.feed(
+            """{"jsonrpc":"2.0","id":"1","method":"elicitation/create","params":{"sessionId":"s","toolCallId":"t","mode":"form","message":"The agent has 2 questions.","requestedSchema":{"type":"object","properties":{
+               "q1":{"type":"string","title":"Which colour?","oneOf":[{"const":"1","title":"(Recommended) Red"},{"const":"2","title":"Blue"}]},
+               "q1_other":{"type":"string","title":"Other","description":"Optional free-form answer to: Which colour?"},
+               "q2":{"type":"array","title":"Which sizes?","items":{"anyOf":[{"const":"1","title":"Small"},{"const":"2","title":"Large"},{"const":"3","title":"Huge"}]}},
+               "q2_other":{"type":"string","title":"Other","description":"Optional free-form answer to: Which sizes?"}}}}}""",
+        )
+        val ask = assertIs<Ask.Questions>(d.state.value.asks.single())
+        assertEquals(listOf("q1", "q2"), ask.questions.map { it.id })
+        assertEquals(listOf("(Recommended) Red", "Blue"), ask.questions[0].options.map { it.label })
+        assertTrue(ask.questions.all { it.other })
+        runBlocking { d.answer(ask, Answer.Replies(listOf(Answer.Reply(listOf("Blue"), ""), Answer.Reply(listOf("Small", "Huge"), "Tiny")))) }
+        val answer = sent.single()
+        assertEquals("1", answer.get("id"))
+        val content = answer.getJSONObject("result").getJSONObject("content")
+        assertEquals("2", content.getString("q1"))
+        assertFalse(content.has("q1_other"))
+        assertEquals(listOf("1", "3"), content.getJSONArray("q2").strings())
+        assertEquals("Tiny", content.getString("q2_other"))
+    }
+
+    @Test
+    fun anAgentThatDoesNotAnswerAtTheStartEndsTheChat() = runBlocking {
+        // "Starting" stayed for ever: the start messages had no time limit.
+        val d = AntigravityDriver(dir, FakeGuest()).wired()
+        d.startMs = 50
+        d.begin()
+        val s = d.state.value
+        assertFalse(s.starting)
+        assertTrue("did not answer" in s.ended.orEmpty())
     }
 
     @Test

@@ -9,14 +9,19 @@ import android.app.Service
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
+import android.net.ConnectivityManager
+import android.net.LinkProperties
+import android.net.Network
 import android.os.IBinder
 import android.os.PowerManager
 import app.automa.MainActivity
 import app.automa.R
 import app.automa.app
+import app.automa.env.Dns
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.withContext
+import kotlin.concurrent.thread
 
 /**
  * Keeps the app process and the CPU on while a terminal session or a chat is open, or a job runs (DESIGN §4), so that opencode
@@ -26,6 +31,17 @@ import kotlinx.coroutines.withContext
  */
 class SessionService : Service() {
     private var wake: PowerManager.WakeLock? = null
+
+    /**
+     * The DNS servers of the guest follow the network while a session runs (DESIGN §3). Else a program that runs
+     * keeps the servers of the old network (Wi-Fi, then mobile data) and each lookup fails until a new session starts.
+     */
+    private val network = object : ConnectivityManager.NetworkCallback() {
+        override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
+            // The write can resolve a host name and reads files: not on the main thread.
+            thread(name = "automa-dns") { runCatching { Dns.write(this@SessionService, app.env.file("/etc/resolv.conf")) } }
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -47,11 +63,14 @@ class SessionService : Service() {
         if (wake == null) {
             wake = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "automa:sessions").apply { acquire() }
+            // An error here must not stop the start of the service: the DNS servers then stay as they are.
+            runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network) }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
+        if (wake != null) runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network) }
         wake?.release()
         wake = null
         running = false

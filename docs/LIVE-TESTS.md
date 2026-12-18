@@ -110,9 +110,10 @@ Use a test repository. Note for each step if the card or the answer is wrong.
 
 1. Settings → Coding agents → Antigravity. Note the time of the install. In a shell: `agy --version`
    (expected: 1.5.27) and `echo $AGY_CLI_DISABLE_AUTO_UPDATE` (expected: `true`).
-2. Repository → Antigravity terminal button. Expected: "Select login method" first (emulator test,
-   0.7.0). Log in with Google: expected "Open the link in the browser?" with a Google
-   host. Note if the login comes back by itself or asks for a code. Expected then: the trust
+2. Repository → Antigravity terminal button. Expected: "Select login method" first, with no logo
+   (emulator test, 0.7.1). Log in with Google: expected "Open the link in the browser?" with a
+   Google host. Expected: Google shows a code. Go back to Automa, close the keyboard (the field
+   "authorization code" must be on the screen), paste the code with the paste key. Expected then: the trust
    question of Antigravity. Trust the folder. Then in a shell:
    `ls ~/.gemini/antigravity-cli/` (note the name of the token file) and
    `cat ~/.gemini/antigravity-cli/settings.json` (expected: `trustedWorkspaces` has

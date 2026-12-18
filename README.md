@@ -280,8 +280,12 @@ docs/                             DESIGN.md, research/, review/, LIVE-TESTS.md
   process, the chat start in a trusted folder (made-up trust entry) and its login card, and the
   Antigravity loopback ports refuse other apps (HTTP 401) for the chat and the terminal UI. Unit
   tests: the manifest, the trust check, the ACP session modes and the login card.
-- Not tested yet: Antigravity with a Google login (the trust question, a turn, the permission
-  cards; live test L-11).
+- Emulator (Android 17, API 37), version 0.7.1: Antigravity 1.5.27 and 1.6.0 with a scripted model
+  and no Google account: chat turns, the command, file and question cards, the model, mode and
+  effort chips, and the trust question of its terminal UI. The DNS file follows a network change.
+  The Antigravity install and Settings → Update (opencode 2.6.4, Claude Code 2.1.345, Codex 0.179.0,
+  Antigravity 1.6.0) work, and the chats of these versions start.
+- Not tested yet: Antigravity with a Google login (live test L-11).
 - Not tested yet: chat turns with a real agent (live test L-10), the TFF model list with a real key, the Claude Code and Codex logins and tasks,
   the clone of more than one repository (it needs a GitHub login), GitHub login, push (live tests for the owner,
   [docs/LIVE-TESTS.md](docs/LIVE-TESTS.md)), and the behaviour on a Pixel with GrapheneOS.

@@ -161,7 +161,7 @@ class ParseTest {
     fun resolvConf() {
         val net = listOf("192.0.2.1", "192.0.2.2", "192.0.2.3", "192.0.2.4").map(InetAddress::getByName)
         val private = listOf(InetAddress.getByName("198.51.100.9"))
-        assertEquals("# Written by Automa before each start.\nnameserver 198.51.100.9\n", Dns.conf(private, net))
+        assertEquals("# Written by Automa before each start and after a network change.\nnameserver 198.51.100.9\n", Dns.conf(private, net))
         assertEquals(3, Dns.conf(emptyList(), net).lines().count { it.startsWith("nameserver") })
     }
 }

@@ -31,23 +31,25 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
     override suspend fun begin() {
         // Also after an error: the composer must not stay in "Starting" (review KM-M-30).
         try {
-            val init = rpc.call(
-                "initialize",
-                JSONObject().put("protocolVersion", 1).put(
-                    "clientCapabilities",
-                    JSONObject().put("fs", JSONObject().put("readTextFile", false).put("writeTextFile", false)).put("terminal", false)
-                        .put("elicitation", JSONObject().put("form", JSONObject())),
-                ).put("clientInfo", JSONObject().put("name", "automa").put("version", "1")),
-            )
-            version = init.optJSONObject("agentInfo")?.str("version").orEmpty()
-            try {
-                val s = rpc.call("session/new", JSONObject().put("cwd", dir).put("mcpServers", JSONArray()))
-                session = s.str("sessionId")
-                config(s.optJSONArray("configOptions"))
-                modes(s.optJSONObject("modes"))
-                started()
-            } catch (e: Rpc.Error) {
-                refused(e)
+            limited {
+                val init = rpc.call(
+                    "initialize",
+                    JSONObject().put("protocolVersion", 1).put(
+                        "clientCapabilities",
+                        JSONObject().put("fs", JSONObject().put("readTextFile", false).put("writeTextFile", false)).put("terminal", false)
+                            .put("elicitation", JSONObject().put("form", JSONObject())),
+                    ).put("clientInfo", JSONObject().put("name", "automa").put("version", "1")),
+                )
+                version = init.optJSONObject("agentInfo")?.str("version").orEmpty()
+                try {
+                    val s = rpc.call("session/new", JSONObject().put("cwd", dir).put("mcpServers", JSONArray()))
+                    session = s.str("sessionId")
+                    config(s.optJSONArray("configOptions"))
+                    modes(s.optJSONObject("modes"))
+                    started()
+                } catch (e: Rpc.Error) {
+                    refused(e)
+                }
             }
         } finally {
             update { it.copy(starting = false, session = session.ifEmpty { null }) }
@@ -78,12 +80,12 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
 
     private fun onUpdate(u: JSONObject) {
         when (u.str("sessionUpdate")) {
-            "agent_message_chunk" -> chunk("msg-${u.str("messageId")}", u, Entry::Text).also { entry ->
+            "agent_message_chunk" -> chunk("msg", u, Entry::Text).also { entry ->
                 // The plan is the text of the main agent, not a report of a sub-agent (review DS-L-82, research OC-15).
                 if (u.optJSONObject("_meta")?.optJSONObject("opencode/child-session") == null) last = (entry as? Entry.Text)?.text.orEmpty()
             }
-            "agent_thought_chunk" -> chunk("th-${u.str("messageId")}", u, Entry::Thought)
-            "user_message_chunk" -> chunk("user-${u.str("messageId")}", u, Entry::User)
+            "agent_thought_chunk" -> chunk("th", u, Entry::Thought)
+            "user_message_chunk" -> chunk("user", u, Entry::User)
             "tool_call", "tool_call_update" -> {
                 val id = u.str("toolCallId")
                 val t = tools.getOrPut(id) { JSONObject() }
@@ -104,21 +106,28 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
         }
     }
 
-    /** Adds a text chunk to the entry [key]; returns the new entry. */
-    private fun chunk(key: String, u: JSONObject, make: (String, String) -> Entry): Entry? {
+    /**
+     * Adds a text chunk to its row of the kind [kind]; returns the new entry. The row is the one of the message id.
+     * Antigravity sends no message id (emulator test, 1.5.27 and 1.6.0): then the row is the newest row when it has the
+     * same kind, else a new row. Thus the text after a tool or of the next turn comes below it, not in the first text
+     * of the chat.
+     */
+    private fun chunk(kind: String, u: JSONObject, make: (String, String) -> Entry): Entry? {
         val content = u.optJSONObject("content") ?: return null
         if (content.str("type") != "text") return null
-        var made: Entry? = null
-        put(key) { old ->
-            val text = when (old) {
-                is Entry.Text -> old.text
-                is Entry.Thought -> old.text
-                is Entry.User -> old.text
-                else -> ""
-            }.let { grow(it, clean(content.str("text"))) }
-            make(key, text).also { made = it }
+        val id = u.str("messageId")
+        // "#" and "-": a row with no message id cannot get the key of a row with one.
+        val key = if (id.isNotEmpty()) "$kind-$id" else flow.value.entries.lastOrNull()?.key?.takeIf { it.startsWith("$kind#") } ?: key("$kind#")
+        val old = when (val entry = find(key)) {
+            is Entry.Text -> entry.text
+            is Entry.Thought -> entry.text
+            is Entry.User -> entry.text
+            else -> ""
         }
-        return made
+        // Antigravity starts the text after a tool with empty lines: a new row does not start with them.
+        val text = grow(old, clean(content.str("text")).let { if (old.isEmpty()) it.trimStart('\n') else it })
+        if (text.isEmpty()) return null
+        return make(key, text).also { made -> put(key) { made } }
     }
 
     /** A tool card from the merged tool call (research OC-7). */
@@ -147,7 +156,8 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
             meta?.str("diff")?.takeIf { it.isNotBlank() }?.let { listOf(Diff.unified(Tools.short(input.str("filePath"), dir), clean(it)).files.first()) }
                 ?: meta?.optJSONArray("files").objects().map { Diff.unified(Tools.short(it.str("filePath"), dir), clean(it.str("patch"))).files.first() }
         }
-        val command = input.str("command")
+        // Antigravity names the command "CommandLine".
+        val command = input.str("command").ifEmpty { input.str("CommandLine") }
         return Entry.Tool(
             key, kind,
             clean(t.str("title").ifEmpty { name.ifEmpty { "Tool" } }).take(200),
@@ -264,7 +274,7 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
             if (answer is Answer.Pick) JSONObject().put("outcome", "selected").put("optionId", answer.choice.id) else JSONObject().put("outcome", "cancelled"),
         )
         else -> if (answer is Answer.Replies) {
-            JSONObject().put("action", "accept").put("content", Forms.content(Forms.questions(p.optJSONObject("requestedSchema") ?: JSONObject()), answer.replies))
+            JSONObject().put("action", "accept").put("content", Forms.content(p.optJSONObject("requestedSchema") ?: JSONObject(), answer.replies))
         } else {
             JSONObject().put("action", "decline")
         }

@@ -125,8 +125,9 @@ data class Question(
     val other: Boolean,
     val secret: Boolean = false,
 ) {
+    /** [value]: what the agent gets for this option, when it is not the label. */
     @Immutable
-    data class Option(val label: String, val description: String)
+    data class Option(val label: String, val description: String, val value: String = label)
 }
 
 /** The answer to an [Ask]. */

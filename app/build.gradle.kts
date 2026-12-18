@@ -26,8 +26,8 @@ android {
         applicationId = "app.automa"
         minSdk = 35
         targetSdk = 37
-        versionCode = 12
-        versionName = "0.7.0"
+        versionCode = 13
+        versionName = "0.7.1"
         // PRoot and the guest programs are arm64 only.
         ndk { abiFilters += "arm64-v8a" }
     }

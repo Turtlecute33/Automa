@@ -49,6 +49,7 @@ import app.automa.ui.nav.Navigator
 import app.automa.ui.nav.Route
 import app.automa.ui.setup.SetupPanel
 import app.automa.ui.userText
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
 /** The open sessions and the repositories. Before the setup is complete, the setup panel. */
@@ -77,9 +78,12 @@ fun HomeScreen(nav: Navigator) {
             permission.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
     }
+    var starting by remember { mutableStateOf<Job?>(null) }
     fun open(dir: String, agent: Agent?) {
+        // One session for one tap: the open can wait for a DNS lookup, and a second tap opened a second session.
+        if (starting?.isActive == true) return
         started()
-        scope.launch { nav.go(Route.Terminal(app.sessions.open(dir, agent))) }
+        starting = scope.launch { nav.go(Route.Terminal(app.sessions.open(dir, agent))) }
     }
     fun chat(dir: String, agent: Agent) {
         started()

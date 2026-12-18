@@ -91,47 +91,57 @@ object Tools {
 
 /**
  * Forms with choices: a JSON schema (MCP and ACP elicitation, research OC-9, CX-15) as questions, and the answers as
- * the form content. `oneOf` is one choice, an array with `items.anyOf` is a multiple choice, `<key>_custom` is an own
- * answer for `<key>`, and a plain string is a free answer.
+ * the form content. `oneOf` is one choice, an array with `items.anyOf` is a multiple choice, `<key>_custom` (opencode)
+ * or `<key>_other` (Antigravity) is an own answer for `<key>`, and a plain string is a free answer.
  */
 object Forms {
+    private val OWN = listOf("_custom", "_other")
+
+    /** The field of the own answer for the field [key], or null. */
+    private fun own(key: String, names: Set<String>) = OWN.map { key + it }.firstOrNull { it in names }
+
     fun questions(schema: JSONObject): List<Question> {
         val properties = schema.optJSONObject("properties") ?: return emptyList()
         // Android keeps the order of the schema; opencode names its fields q0, q1, … (research OC-9).
         val keys = properties.keys().asSequence().toList().sortedBy { it.removePrefix("q").substringBefore('_').toIntOrNull() ?: Int.MAX_VALUE }
         // A set: a search in the list for each field is quadratic in the number of fields (review KM-H-12).
         val names = keys.toHashSet()
-        return keys.filterNot { it.endsWith("_custom") && it.removeSuffix("_custom") in names }.mapNotNull { key ->
+        return keys.filterNot { key -> OWN.any { key.endsWith(it) && key.removeSuffix(it) in names } }.mapNotNull { key ->
             val p = properties.optJSONObject(key) ?: return@mapNotNull null
             val multi = p.str("type") == "array"
             val choices = (if (multi) p.optJSONObject("items")?.optJSONArray("anyOf") else p.optJSONArray("oneOf")).objects()
             if (p.str("type") !in setOf("string", "array")) return@mapNotNull null
             Question(
                 id = key,
-                header = clean(p.str("title")).take(40),
+                // Antigravity gives only a title: it is the question, not also a header above it.
+                header = if (p.str("description").isEmpty()) "" else clean(p.str("title")).take(40),
                 text = clean(p.str("description").ifEmpty { p.str("title").ifEmpty { key } }),
-                options = choices.map { Question.Option(clean(it.str("const")), clean(it.str("description").ifEmpty { it.str("title") })) },
+                // The card shows the title; the agent gets the value (Antigravity: "1", "2", …).
+                options = choices.map { Question.Option(clean(it.str("title").ifEmpty { it.str("const") }), clean(it.str("description")), it.str("const")) },
                 multi = multi,
-                other = "${key}_custom" in names || choices.isEmpty(),
+                other = own(key, names) != null || choices.isEmpty(),
             )
         }
     }
 
-    /** The form content for [replies], in the order of [questions]. */
-    fun content(questions: List<Question>, replies: List<Answer.Reply>): JSONObject {
+    /** The form content of [schema] for [replies], in the order of its [questions]. */
+    fun content(schema: JSONObject, replies: List<Answer.Reply>): JSONObject {
+        val names = schema.optJSONObject("properties")?.keys()?.asSequence()?.toHashSet().orEmpty()
         val content = JSONObject()
-        questions.forEachIndexed { i, q ->
+        questions(schema).forEachIndexed { i, q ->
             val reply = replies.getOrNull(i) ?: return@forEachIndexed
+            val values = reply.labels.map { label -> q.options.firstOrNull { it.label == label }?.value ?: label }
+            val own = own(q.id, names) ?: "${q.id}_custom"
             when {
                 // A field of type array needs a list also with no options (review KM-M-37).
                 q.options.isEmpty() -> if (reply.other.isNotBlank()) content.put(q.id, if (q.multi) JSONArray().put(reply.other) else reply.other)
                 q.multi -> {
-                    if (reply.labels.isNotEmpty()) content.put(q.id, JSONArray(reply.labels))
-                    if (reply.other.isNotBlank()) content.put("${q.id}_custom", reply.other)
+                    if (values.isNotEmpty()) content.put(q.id, JSONArray(values))
+                    if (reply.other.isNotBlank()) content.put(own, reply.other)
                 }
                 else -> {
-                    reply.labels.firstOrNull()?.let { content.put(q.id, it) }
-                    if (reply.other.isNotBlank()) content.put("${q.id}_custom", reply.other)
+                    values.firstOrNull()?.let { content.put(q.id, it) }
+                    if (reply.other.isNotBlank()) content.put(own, reply.other)
                 }
             }
         }
