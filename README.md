@@ -182,7 +182,7 @@ and makes no request.
 ## Download
 
 Get the APK from [Releases](https://github.com/Turtlecute33/Automa/releases). It needs Android 15
-or later on an arm64 phone. Automa is new software. Report problems in
+or later on an arm64 phone. Report problems in
 [Issues](https://github.com/Turtlecute33/Automa/issues).
 
 Before you install, check the signing certificate. Its SHA-256 fingerprint is:
