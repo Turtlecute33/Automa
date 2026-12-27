@@ -11,12 +11,12 @@ object Tools {
     const val TITLE = 200
 
     /** [path] in the folder [dir] as a relative path; other paths stay as they are. */
-    fun short(path: String, dir: String) = clean(path.removePrefix("$dir/"))
+    fun short(path: String, dir: String) = exact(path.removePrefix("$dir/"))
 
     fun claude(name: String, input: JSONObject, dir: String): Pair<Kind, String> {
         val path = short(input.str("file_path").ifEmpty { input.str("notebook_path") }, dir)
         return when (name) {
-            "Bash" -> Kind.Command to clean(input.str("description").ifEmpty { input.str("command") }).take(TITLE)
+            "Bash" -> Kind.Command to exact(input.str("description").ifEmpty { input.str("command") }).take(TITLE)
             "Read" -> Kind.Read to "Read $path"
             "Edit", "MultiEdit", "NotebookEdit" -> Kind.Edit to "Edit $path"
             "Write" -> Kind.Edit to "Write $path"
@@ -42,7 +42,7 @@ object Tools {
         "AskUserQuestion" -> input.optJSONArray("questions").objects().joinToString("\n") { it.str("question") }
         "ExitPlanMode" -> input.str("plan")
         else -> input.toString(2)
-    }?.let { cut(clean(it), INPUT) }
+    }?.let { cut(exact(it), INPUT) }
 
     /**
      * The diff of an Edit or a Write before it runs. For a Write, the old file comes from the guest, only from the chat
@@ -52,13 +52,14 @@ object Tools {
     fun claudeDiff(name: String, input: JSONObject, guest: Guest, dir: String): Diff? {
         val path = input.str("file_path")
         return when (name) {
-            "Edit" -> Diff.of(short(path, dir), clean(input.str("old_string")), clean(input.str("new_string")))
+            "Edit" -> Diff.of(short(path, dir), exact(input.str("old_string")), exact(input.str("new_string")))
             "Write" -> {
                 val old = guest.read(path, OLD_FILE, within = dir)
-                // Outside the chat folder the old file is not read: the diff must not look like a new file.
-                val outside = old == null && (!path.startsWith("$dir/") || "/../" in path)
-                val label = short(path, dir) + if (outside) " (replaces the file; the old text is not shown)" else ""
-                Diff.of(label, clean(old.orEmpty()), clean(input.str("content")))
+                // Outside the chat folder, through a link, a login file or a large file: the old text is not read, and the
+                // diff must not look like a new file.
+                val hidden = old == null && !guest.isNew(path, dir)
+                val label = short(path, dir) + if (hidden) " (replaces the file; the old text is not shown)" else ""
+                Diff.of(label, exact(old.orEmpty()), exact(input.str("content")))
             }
             else -> null
         }
@@ -70,10 +71,13 @@ object Tools {
         if (hunks.length() == 0) return null
         val lines = hunks.objects().flatMap { h ->
             listOf("@@ -${h.optInt("oldStart")},${h.optInt("oldLines")} +${h.optInt("newStart")},${h.optInt("newLines")} @@") +
-                h.optJSONArray("lines").strings().map(::clean)
+                h.optJSONArray("lines").strings().map(::exact)
         }
         return Diff(listOf(Diff.File(short(result.str("filePath"), dir), lines)))
     }
+
+    /** The folder [cwd] of a command on its card, when it is not the chat folder [dir]: "rm -rf *" says nothing alone. */
+    fun folder(cwd: String, dir: String) = if (cwd.isEmpty() || cwd.trimEnd('/') == dir) null else "in the folder ${exact(cwd)}"
 
     /** The host of an https link, for a title. */
     fun host(url: String) = clean(url.substringAfter("://").substringBefore('/').take(100))
@@ -84,7 +88,7 @@ object Tools {
         is JSONObject -> value.toString(2)
         is JSONArray -> value.toString(2)
         else -> value.toString()
-    }.let { cut(clean(it), INPUT) }
+    }.let { cut(exact(it), INPUT) }
 
     const val OLD_FILE = 512 shl 10
 }

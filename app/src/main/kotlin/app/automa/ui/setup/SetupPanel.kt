@@ -42,7 +42,7 @@ fun SetupPanel(state: Setup.State, onStart: () -> Unit, modifier: Modifier = Mod
                     if (state.update) {
                         "This version of Automa has new packages or a new opencode ($OPENCODE). Your repositories stay."
                     } else {
-                        "Automa downloads Alpine Linux (4 MB) and opencode $OPENCODE (78 MB), and installs git, gh and " +
+                        "Automa downloads Alpine Linux (4 MB) and opencode $OPENCODE (127 MB), and installs git, gh and " +
                             "other tools (about 80 MB). All of it stays on this phone. Use Wi-Fi if you can."
                     },
                     style = MaterialTheme.typography.bodyLarge,

@@ -50,7 +50,7 @@ phone. Write the results as estimates in `research/device-test.md`.
 
 ## L-8 Logout
 
-1. Settings → tap your login name. Expected: logged out; a link to revoke the token.
+1. Settings → tap your login name → Log out. Expected: logged out; a link to revoke the token.
 2. Revoke the "GitHub CLI" authorisation on github.com.
 
 ## L-9 Update
@@ -109,7 +109,7 @@ Use a test repository. Note for each step if the card or the answer is wrong.
 ## L-11 Antigravity
 
 1. Settings → Coding agents → Antigravity. Note the time of the install. In a shell: `agy --version`
-   (expected: 1.5.27) and `echo $AGY_CLI_DISABLE_AUTO_UPDATE` (expected: `true`).
+   (expected: 1.6.4; 0.8.0 installs the Android build of Google, research F-12) and `echo $AGY_CLI_DISABLE_AUTO_UPDATE` (expected: `true`).
 2. Repository → Antigravity terminal button. Expected: "Select login method" first, with no logo
    (emulator test, 0.7.1). Log in with Google: expected "Open the link in the browser?" with a
    Google host. Expected: Google shows a code. Go back to Automa, close the keyboard (the field
@@ -129,5 +129,15 @@ Use a test repository. Note for each step if the card or the answer is wrong.
    and `/mcp` in the TUI work as before. In a shell: `echo ${#ANTIGRAVITY_SERVER_CSRF_TOKEN}`
    (expected: 43).
 7. Keep Antigravity open for 20 minutes. Expected: `ls -l /usr/local/bin/agy` shows the same time
-   (no self-update). Settings → Update. Expected: "Up to date: …, Antigravity 1.5.x".
+   (no self-update). Settings → Update. Expected: "Up to date: …, Antigravity 1.6.x".
+
+## L-12 No project (0.8.0)
+
+1. Home → No project → Claude Code. Expected: the chat "Home folder" starts at once, with no note about project
+   settings, and your own commands, skills and MCP servers work. Ask: "Which folder is this?" Expected: `/root`.
+2. The terminal button of the row. Expected: Claude Code asks "Is this a project you created or one you trust?" at
+   each start: it does not save the answer for the home folder.
+3. Open Claude Code in a new clone. Expected: the note about the project settings still shows there.
+4. Start a clone of a large repository and rotate the phone, then lock Automa for more than a minute. Expected: the
+   clone continues, and the sheet comes back.
 

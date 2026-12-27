@@ -17,14 +17,14 @@ import java.util.zip.GZIPInputStream
 /**
  * A coding agent for a session. opencode comes with the setup; the user installs the others on demand. [launch] starts
  * it in a session: Codex runs with no background server (its daemon needs a full package, research F-10).
- * Antigravity is the Antigravity CLI of Google (`agy`).
+ * Antigravity is the Antigravity CLI of Google (`agy`). [settings] is its folder in the home folder.
  */
-enum class Agent(val label: String, val command: String, val launch: String = command) {
-    Opencode("opencode", "opencode"),
-    Claude("Claude Code", "claude"),
+enum class Agent(val label: String, val command: String, val settings: String, val launch: String = command) {
+    Opencode("opencode", "opencode", ".config/opencode"),
+    Claude("Claude Code", "claude", ".claude"),
     // No plugin sync at the start (research CX-5): the TUI has the same start traffic as app-server.
-    Codex("Codex", "codex", "codex --no-daemon --disable plugins"),
-    Antigravity("Antigravity", "agy"),
+    Codex("Codex", "codex", ".codex", "codex --no-daemon --disable plugins"),
+    Antigravity("Antigravity", "agy", ".gemini"),
     ;
 
     companion object {
@@ -167,20 +167,21 @@ class Agents(private val env: Env) {
 
     /** No metrics, no feedback upload and no update check (Automa updates Codex). Only when the user has no file. */
     private fun codexConfig() {
-        val file = env.file("/root/.codex/config.toml")
-        if (file.exists()) return
+        if (!env.absent(CODEX_CONFIG_PATH)) return
+        val file = env.file(CODEX_CONFIG_PATH)
         file.parentFile?.mkdirs()
         file.writeText(CODEX_CONFIG)
     }
 
     companion object {
+        private const val CODEX_CONFIG_PATH = "/root/.codex/config.toml"
         private const val MANIFEST_MAX_BYTES = 1 shl 20
         private const val RELEASE_MAX_BYTES = 4 shl 20
         private val SHA256 = Regex("[0-9a-f]{64}")
         private val SHA512 = Regex("[0-9a-f]{128}")
 
-        /** The link of an Antigravity build: Google storage, the version and a build number, the musl arm64 file. */
-        private val AGY_LINK = Regex("""https://storage\.googleapis\.com/antigravity-public/antigravity-cli/(\d{1,6}\.\d{1,6}\.\d{1,6})-\d{1,30}/linux-arm-musl/cli_linux_arm64_musl\.tar\.gz""")
+        /** The link of an Antigravity build: Google storage, the version and a build number, the Android arm64 file. */
+        private val AGY_LINK = Regex("""https://storage\.googleapis\.com/antigravity-public/antigravity-cli/(\d{1,6}\.\d{1,6}\.\d{1,6})-\d{1,30}/android-arm/cli_android_arm64\.tar\.gz""")
 
         /** The pinned release of [agent], for the install. */
         fun pinned(agent: Agent): AgentRelease = when (agent) {
@@ -191,7 +192,7 @@ class Agents(private val env: Env) {
         }
 
         /**
-         * The release in the Antigravity manifest [json]: a plain x.y.z version, a link to the musl arm64 file of the same
+         * The release in the Antigravity manifest [json]: a plain x.y.z version, a link to the Android arm64 file of the same
          * version in Google storage, and the SHA-512 of the file (as the install script of Google checks it).
          */
         fun agy(json: String): AgentRelease = runCatching {

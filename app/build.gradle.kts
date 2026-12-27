@@ -20,14 +20,14 @@ fun keychain(service: String): Provider<String> =
 
 android {
     namespace = "app.automa"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         applicationId = "app.automa"
         minSdk = 35
         targetSdk = 37
-        versionCode = 13
-        versionName = "0.7.1"
+        versionCode = 14
+        versionName = "0.8.0"
         // PRoot and the guest programs are arm64 only.
         ndk { abiFilters += "arm64-v8a" }
     }

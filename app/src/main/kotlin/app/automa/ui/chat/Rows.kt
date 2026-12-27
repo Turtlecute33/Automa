@@ -31,6 +31,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.style.TextOverflow
@@ -148,9 +150,9 @@ internal fun tail(text: String, max: Int): String {
 @Composable
 private fun StatusDot(status: Status) {
     when (status) {
-        Status.Running -> CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 2.dp)
-        Status.Done -> Box(Modifier.size(10.dp).background(Color(Look.ANSI[2]), CircleShape))
-        Status.Failed -> Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.error, CircleShape))
+        Status.Running -> CircularProgressIndicator(Modifier.size(12.dp).semantics { contentDescription = "Running" }, strokeWidth = 2.dp)
+        Status.Done -> Box(Modifier.size(10.dp).background(Color(Look.ANSI[2]), CircleShape).semantics { contentDescription = "Done" })
+        Status.Failed -> Box(Modifier.size(10.dp).background(MaterialTheme.colorScheme.error, CircleShape).semantics { contentDescription = "Failed" })
     }
 }
 
@@ -169,9 +171,9 @@ private fun DiffCount(diff: Diff) {
     )
 }
 
-/** Diff lines with green and red, for each file. */
+/** Diff lines with green and red, for each file. With [wrap], all of a long line is in view (permission cards, review SEC-28). */
 @Composable
-fun DiffView(diff: Diff, maxLines: Int = 200) {
+fun DiffView(diff: Diff, maxLines: Int = 200, wrap: Boolean = false) {
     val text = remember(diff) {
         buildAnnotatedString {
             diff.files.forEachIndexed { i, file ->
@@ -193,8 +195,8 @@ fun DiffView(diff: Diff, maxLines: Int = 200) {
         }
     }
     Surface(color = MaterialTheme.colorScheme.surfaceContainerHigh, shape = MaterialTheme.shapes.small, modifier = Modifier.fillMaxWidth()) {
-        Box(Modifier.horizontalScroll(rememberScrollState()).padding(10.dp)) {
-            Text(text, fontFamily = Mono, fontSize = 12.sp, lineHeight = 17.sp, softWrap = false)
+        Box(if (wrap) Modifier.padding(10.dp) else Modifier.horizontalScroll(rememberScrollState()).padding(10.dp)) {
+            Text(text, fontFamily = Mono, fontSize = 12.sp, lineHeight = 17.sp, softWrap = wrap)
         }
     }
 }

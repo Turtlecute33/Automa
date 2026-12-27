@@ -5,7 +5,8 @@ import org.json.JSONObject
 /**
  * Antigravity (the Antigravity CLI of Google) through the Agent Client Protocol (`agy acp`). `agy acp` loads the hooks,
  * MCP servers, plugins and rules of the folder (`.agents/`, `AGENTS.md`) also when the user did not trust it (Antigravity
- * CLI issues 1449 and 1693). Thus it starts only in a folder that the user trusted in the terminal UI.
+ * CLI issues 1449 and 1693). Thus it starts only in the home folder and in a folder that the user trusted in the
+ * terminal UI.
  */
 class AntigravityDriver(dir: String, private val guest: Guest) : AcpDriver(dir) {
     override val login = "Antigravity is not logged in. Log in in the terminal, then start a new chat."
@@ -14,7 +15,7 @@ class AntigravityDriver(dir: String, private val guest: Guest) : AcpDriver(dir) 
     override fun command() = listOf("agy", "acp", "--disable-telemetry")
 
     override suspend fun prepare(): Boolean {
-        if (trusted(guest.read(SETTINGS, 1 shl 20), dir)) return true
+        if (home || trusted(guest.read(SETTINGS, 1 shl 20), dir)) return true
         update { it.copy(login = UNTRUSTED) }
         end("Antigravity did not start.")
         return false

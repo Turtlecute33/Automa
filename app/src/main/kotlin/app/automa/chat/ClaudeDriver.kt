@@ -20,6 +20,9 @@ class ClaudeDriver(dir: String, private val guest: Guest) : Driver(dir) {
     private var session = UUID.randomUUID().toString()
     private var turns = 0
     private var trusted = false
+
+    /** A message went to Claude and its turn has not started. */
+    private var waiting = false
     private val pending = HashMap<String, CompletableDeferred<JSONObject>>()
 
     /** The open `can_use_tool` requests, by request id. */
@@ -47,7 +50,7 @@ class ClaudeDriver(dir: String, private val guest: Guest) : Driver(dir) {
     override fun environment() = mapOf("CLAUDE_CODE_SDK_READS_SESSION_STATE" to "1", "CLAUDE_CODE_STARTUP_FAILURE_RESULTS" to "1")
 
     override suspend fun prepare(): Boolean {
-        trusted = trusted(guest.read("/root/.claude.json", 8 shl 20), dir)
+        trusted = home || trusted(guest.read("/root/.claude.json", 8 shl 20), dir)
         return true
     }
 
@@ -215,6 +218,7 @@ class ClaudeDriver(dir: String, private val guest: Guest) : Driver(dir) {
 
     private fun result(json: JSONObject) {
         turns++
+        waiting = false
         update { it.copy(busy = false, starting = false) }
         val failed = json.optBoolean("is_error") || json.str("subtype") != "success"
         if (!failed) return
@@ -249,8 +253,13 @@ class ClaudeDriver(dir: String, private val guest: Guest) : Driver(dir) {
                 if (json.str("status") == "compacting") note("Compacting the conversation…")
             }
             "session_state_changed" -> when (json.str("state")) {
-                "running" -> update { it.copy(busy = true) }
-                "idle" -> update { it.copy(busy = false) }
+                "running" -> {
+                    waiting = false
+                    update { it.copy(busy = true) }
+                }
+                // "idle" comes after the "result" of a turn. When the next message of the queue is already on its way, it
+                // is the end of the old turn: the message after that one must not go too (emulator test, 2.1.352).
+                "idle" -> if (!waiting) update { it.copy(busy = false) }
             }
             "api_retry" -> note("Server error, retry ${json.optInt("attempt")} of ${json.optInt("max_retries")}")
             "compact_boundary" -> note("The conversation was compacted.")
@@ -340,6 +349,7 @@ class ClaudeDriver(dir: String, private val guest: Guest) : Driver(dir) {
 
     override suspend fun send(text: String) = act {
         add(Entry.User(key("user"), text))
+        waiting = true
         update { it.copy(busy = true) }
         write(
             JSONObject().put("type", "user").put("session_id", "").put("parent_tool_use_id", JSONObject.NULL).put(
@@ -437,14 +447,14 @@ class ClaudeDriver(dir: String, private val guest: Guest) : Driver(dir) {
             "addRules" -> {
                 val rules = s.optJSONArray("rules").objects()
                 val text = rules.joinToString(", ") { r -> r.str("ruleContent").ifEmpty { "any ${r.str("toolName")} call" } }
-                "Yes, and do not ask again for: ${clean(text)}"
+                "Yes, and do not ask again for: ${exact(text)}"
             }
             "setMode" -> when (s.str("mode")) {
                 "acceptEdits" -> "Yes, and accept edits for this session"
                 "auto" -> "Yes, and switch to auto mode"
                 else -> "Yes, and switch to ${clean(s.str("mode"))} mode"
             }
-            "addDirectories" -> "Yes, and allow ${clean(s.optJSONArray("directories").strings().joinToString(", "))} for this session"
+            "addDirectories" -> "Yes, and allow ${exact(s.optJSONArray("directories").strings().joinToString(", "))} for this session"
             else -> "Yes, and do not ask again"
         }
 

@@ -1,14 +1,16 @@
 package app.automa.ui.chat
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
@@ -23,7 +25,6 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MutableState
-import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -37,9 +38,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import androidx.compose.ui.text.input.VisualTransformation
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 import app.automa.chat.Answer
 import app.automa.chat.Ask
@@ -47,6 +46,8 @@ import app.automa.chat.Choice
 import app.automa.chat.Diff
 import app.automa.chat.Question
 import app.automa.ui.PrivateTextInput
+import app.automa.ui.SecretField
+import kotlinx.coroutines.delay
 
 /**
  * A request of the agent (DESIGN §13): a permission, questions with options, or a plan. It stays above the composer
@@ -89,7 +90,7 @@ private fun PermissionBody(ask: Ask.Permission, onAnswer: (Answer) -> Unit) {
     ask.detail?.takeIf { it.isNotBlank() }?.let { CodeBlock(it, wrap = true) }
     // For an Edit or a Codex file change the diff is the only view of the change: all the kept lines, the card scrolls
     // (review KM-M-26, DS-L-58).
-    ask.diff?.let { DiffView(it, maxLines = Diff.MAX_LINES) }
+    ask.diff?.let { DiffView(it, maxLines = Diff.MAX_LINES, wrap = true) }
     if (ask.feedback) NoteField(note, { note = it }, "Note for the agent if you deny (optional)")
     Choices(ask.choices, ask.caution) { onAnswer(Answer.Pick(it, if (it.kind == Choice.Kind.Deny) note.trim() else "")) }
     // A request with no choices must not block the chat (review DS-L-23, KM-M-34).
@@ -198,8 +199,11 @@ private fun OptionRow(option: Question.Option, selected: Boolean, multi: Boolean
         shape = MaterialTheme.shapes.medium,
         modifier = Modifier.fillMaxWidth(),
     ) {
-        Row(Modifier.clickable(onClick = onClick).padding(end = 12.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (multi) Checkbox(selected, onCheckedChange = { onClick() }) else RadioButton(selected, onClick = onClick)
+        // The row is the control, with its state for TalkBack: the box or the button only shows it.
+        val row = if (multi) Modifier.toggleable(selected, role = Role.Checkbox) { onClick() } else Modifier.selectable(selected, role = Role.RadioButton, onClick = onClick)
+        Row(row.heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (multi) Checkbox(selected, onCheckedChange = null) else RadioButton(selected, onClick = null)
+            Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(option.label, style = MaterialTheme.typography.bodyLarge)
                 if (option.description.isNotBlank()) {
@@ -213,14 +217,12 @@ private fun OptionRow(option: Question.Option, selected: Boolean, multi: Boolean
 /** A text field whose text the keyboard does not learn (DESIGN §7). */
 @Composable
 private fun NoteField(value: String, onChange: (String) -> Unit, label: String, secret: Boolean = false) {
+    if (secret) return SecretField(label, MAX_NOTE, onChange)
     PrivateTextInput {
         OutlinedTextField(
             value = value,
             onValueChange = { onChange(it.take(MAX_NOTE)) },
             label = { Text(label) },
-            visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            // A secret answer: a password keyboard with no suggestions and no autocorrect, as for the API keys.
-            keyboardOptions = if (secret) KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false) else KeyboardOptions.Default,
             maxLines = 5,
             modifier = Modifier.fillMaxWidth(),
         )

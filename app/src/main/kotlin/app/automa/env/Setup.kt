@@ -69,16 +69,19 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
     private val marker get() = env.file("/etc/automa-setup")
     private val opencodeMarker get() = env.file("/etc/automa-opencode")
 
-    /** Reads the setup version. Also deletes what a stopped reset left (the rootfs step deletes a stopped extract). */
+    /**
+     * At the app start: deletes what a stopped agent install (up to some hundred MB) or a stopped reset left (the rootfs
+     * step deletes a stopped extract). A failed delete stays for the next start or reset (review DS-L-19).
+     */
+    suspend fun sweep() = withContext(Dispatchers.IO) {
+        env.file("/tmp").listFiles { file -> LEFT_DOWNLOAD.matches(file.name) }?.forEach(Tree::delete)
+        env.file("/usr/local/bin").listFiles { file -> file.name.startsWith(".automa-") }?.forEach(Tree::delete)
+        Tree.delete(old)
+    }
+
+    /** Reads the setup version and the installed programs. */
     suspend fun check() {
         val version = withContext(Dispatchers.IO) {
-            // A failed delete must not stop the start (review DS-L-19): the next check or reset deletes it again.
-            runCatching { Tree.delete(old) }
-            // What a stopped agent install left (up to some hundred MB): no install runs at the app start.
-            runCatching {
-                env.file("/tmp").listFiles { file -> LEFT_DOWNLOAD.matches(file.name) }?.forEach(Tree::delete)
-                env.file("/usr/local/bin").listFiles { file -> file.name.startsWith(".automa-") }?.forEach(Tree::delete)
-            }
             _opencode.value = installedOpencode()
             agents.check()
             Tree.readSmall(marker)?.trim()?.toIntOrNull()
@@ -131,6 +134,7 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
             }
             withContext(Dispatchers.IO) { marker.writeText("${Pins.SETUP_VERSION}\n") }
             _state.value = State.Ready
+            env.homeChanged()
         } catch (e: CancellationException) {
             _state.value = State.Needed(update = env.rootfs.isDirectory)
             throw e
@@ -209,10 +213,11 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
         return true
     }
 
-    /** Loads the TFF model list (DESIGN §8). [Tff.status] shows the result. */
-    suspend fun models() {
-        exclusive { loadModels() }
-    }
+    /**
+     * Loads the TFF model list (DESIGN §8), after the job that has the lock now (an agent install can take minutes).
+     * [Tff.status] shows the result.
+     */
+    suspend fun models() = tff.pending { running.withLock { if (_state.value == State.Ready) loadModels() } }
 
     /** Installs the pinned release of [agent] (DESIGN §3). [Agents.work] shows the progress and the error. */
     suspend fun install(agent: Agent) {
@@ -228,7 +233,7 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
 
     /** Deletes [agent]. Its login and settings stay in the home folder. */
     suspend fun remove(agent: Agent) {
-        exclusive { runCatching { agents.remove(agent) } }
+        exclusive { val _ = runCatching { agents.remove(agent) } }
     }
 
     /** A TFF error does not stop the setup: [Tff.status] shows it, and the keys screen can load the list again. */
@@ -254,7 +259,9 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
      * the files go (review DS-L-07, KM-M-11). A rename comes first, so that a stop during the delete cannot leave a
      * guest system with no programs that counts as ready (review SEC-7).
      */
-    suspend fun reset(stop: suspend () -> Unit) = running.withLock {
+    suspend fun reset(stop: suspend () -> Unit) = env.foreground { running.withLock { delete(stop) } }
+
+    private suspend fun delete(stop: suspend () -> Unit) {
         _state.value = State.Needed(update = false)
         try {
             stop()
@@ -270,6 +277,7 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
         _opencode.value = null
         _update.value = Update.Idle
         agents.clear()
+        env.homeChanged()
         withContext(Dispatchers.IO) { Tree.delete(old) }
     }
 
@@ -294,16 +302,21 @@ class Setup(private val env: Env, private val cache: File, private val tff: Tff,
         write("/etc/profile.d/automa.sh", PROFILE)
         write("/etc/gitconfig", gitconfig(prefs.gitUser()))
         // The user can change these files: write them only when they are missing, or still the old Automa default.
-        val config = env.file(OPENCODE_CONFIG_PATH)
-        if (!config.exists() || Tree.readSmall(config)?.trim() == OLD_OPENCODE_CONFIG) write(OPENCODE_CONFIG_PATH, OPENCODE_CONFIG)
+        if (env.absent(OPENCODE_CONFIG_PATH) || Tree.readSmall(env.file(OPENCODE_CONFIG_PATH))?.trim() == OLD_OPENCODE_CONFIG) {
+            write(OPENCODE_CONFIG_PATH, OPENCODE_CONFIG)
+        }
         // opencode 2.x keeps the theme in cli.json and moves an old tui.json there itself: only a new guest gets cli.json.
-        if (!env.file(CLI_CONFIG_PATH).exists() && !env.file(TUI_CONFIG_PATH).exists()) write(CLI_CONFIG_PATH, CLI_CONFIG)
+        if (env.absent(CLI_CONFIG_PATH) && env.absent(TUI_CONFIG_PATH)) write(CLI_CONFIG_PATH, CLI_CONFIG)
         // No shared background server of opencode 2.x: it would run detached, outside the session (DESIGN §3).
-        if (!env.file(SERVICE_PATH).exists()) write(SERVICE_PATH, SERVICE)
+        if (env.absent(SERVICE_PATH)) write(SERVICE_PATH, SERVICE)
         write(XDG_OPEN, XDG_OPEN_SCRIPT)
         if (!env.file(XDG_OPEN).setExecutable(true)) throw IOException("Cannot write $XDG_OPEN")
         env.file(Links.DIR).mkdirs()
         env.repos.mkdirs()
+        // The places of the Android binds (Env.argv). When one is missing, PRoot makes temporary folders at each start,
+        // and a stop (SIGKILL) leaves them.
+        for (dir in listOf("/system", "/apex", "/linkerconfig")) env.file(dir).mkdirs()
+        env.file("/linkerconfig/ld.config.txt").createNewFile()
         // The sticky bit, which Tar does not keep: Claude Code refuses a world-writable /tmp without it (DESIGN §3).
         for (dir in listOf("/tmp", "/var/tmp")) env.file(dir).run { mkdirs(); Os.chmod(path, TMP_MODE) }
         loadModels()

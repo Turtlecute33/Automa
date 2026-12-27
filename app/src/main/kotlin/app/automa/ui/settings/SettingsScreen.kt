@@ -1,13 +1,12 @@
 package app.automa.ui.settings
 
 import android.app.KeyguardManager
-import android.content.Intent
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularWavyProgressIndicator
 import androidx.compose.material3.Icon
@@ -29,8 +28,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.automa.BuildConfig
@@ -39,6 +38,7 @@ import app.automa.data.Secrets
 import app.automa.env.Agent
 import app.automa.env.Agents
 import app.automa.env.Setup
+import app.automa.env.Tff
 import app.automa.git.GitHub
 import app.automa.ui.DONATE_URL
 import app.automa.ui.Icons
@@ -67,6 +67,11 @@ fun SettingsScreen(nav: Navigator) {
     var removing by remember { mutableStateOf<Agent?>(null) }
     var loggingIn by remember { mutableStateOf(false) }
     var loggedOut by remember { mutableStateOf(false) }
+    var loggingOut by remember { mutableStateOf(false) }
+    var logoutError by remember { mutableStateOf<String?>(null) }
+    val tff by app.tff.status.collectAsStateWithLifecycle()
+    // One job at a time: a tap during the setup, an update, an install or a model list load would do nothing.
+    val idle = setup == Setup.State.Ready && update !is Setup.Update.Running && (work == null || work?.error != null) && tff != Tff.Status.Loading
     var resetting by remember { mutableStateOf(false) }
     var resetRunning by remember { mutableStateOf(false) }
     var resetError by remember { mutableStateOf<String?>(null) }
@@ -91,53 +96,56 @@ fun SettingsScreen(nav: Navigator) {
             item(key = "github") {
                 val name = login
                 if (name == null) {
+                    // gh runs in the guest system.
+                    val ready = setup == Setup.State.Ready
                     ListItem(
-                        headlineContent = { Text("Log in to GitHub") },
-                        supportingContent = { Text(if (loggedOut) "Logged out. Revoke the old token on GitHub." else "For private repositories, push and releases") },
+                        onClick = { loggingIn = true },
+                        enabled = ready,
                         leadingContent = { Icon(Icons.Login, null) },
-                        modifier = Modifier.clickable { loggingIn = true },
-                    )
+                        supportingContent = {
+                            Text(
+                                when {
+                                    !ready -> "Install the environment first"
+                                    loggedOut -> "Logged out. Revoke the old token on GitHub."
+                                    else -> "For private repositories, push and releases"
+                                },
+                            )
+                        },
+                    ) { Text("Log in to GitHub") }
                 } else {
                     ListItem(
-                        headlineContent = { Text(name) },
-                        supportingContent = { Text("Logged in. Tap to log out.") },
+                        onClick = { loggingOut = true },
                         leadingContent = { Icon(Icons.Logout, null) },
-                        modifier = Modifier.clickable {
-                            scope.launch { runCatching { app.github.logout() } }
-                            loggedOut = true
+                        supportingContent = {
+                            Text(logoutError ?: "Logged in. Tap to log out.", color = if (logoutError != null) MaterialTheme.colorScheme.error else Color.Unspecified)
                         },
-                    )
+                    ) { Text(name) }
                 }
             }
             if (loggedOut && login == null) {
                 item(key = "revoke") {
-                    ListItem(
-                        headlineContent = { Text("Revoke the token on GitHub") },
-                        supportingContent = { Text("The token stays valid until you revoke it (GitHub CLI app)") },
-                        leadingContent = { Icon(Icons.OpenInNew, null) },
-                        modifier = Modifier.clickable { context.startActivity(Intent(Intent.ACTION_VIEW, GitHub.TOKENS_URL.toUri())) },
-                    )
+                    LinkRow("Revoke the token on GitHub", "The token stays valid until you revoke it (GitHub CLI app)", Icons.OpenInNew, GitHub.TOKENS_URL)
                 }
             }
             item(key = "h-security") { SectionHeader("Security") }
             item(key = "keys") {
                 val count = names.count { it != Secrets.GH_TOKEN }
                 ListItem(
-                    headlineContent = { Text("API keys") },
-                    supportingContent = { Text(if (count == 0) "None" else "$count encrypted") },
+                    onClick = { nav.go(Route.Keys) },
                     leadingContent = { Icon(Icons.Key, null) },
-                    modifier = Modifier.clickable { nav.go(Route.Keys) },
-                )
+                    supportingContent = { Text(if (count == 0) "None" else "$count encrypted") },
+                ) { Text("API keys") }
             }
             item(key = "lock") {
+                // The row is the switch, so that TalkBack says its name and its state together.
                 ListItem(
-                    headlineContent = { Text("App lock") },
+                    modifier = Modifier.toggleable(lock, enabled = secure || lock, role = Role.Switch, onValueChange = app.prefs::setLock),
+                    leadingContent = { Icon(Icons.Lock, null) },
                     supportingContent = {
                         Text(if (secure) "Fingerprint, face or screen lock to open Automa" else "Set a screen lock first")
                     },
-                    leadingContent = { Icon(Icons.Lock, null) },
-                    trailingContent = { Switch(checked = lock, enabled = secure || lock, onCheckedChange = app.prefs::setLock) },
-                )
+                    trailingContent = { Switch(checked = lock, enabled = secure || lock, onCheckedChange = null) },
+                ) { Text("App lock") }
             }
             item(key = "h-agents") { SectionHeader("Coding agents") }
             items(Agent.ON_DEMAND, key = { "agent-${it.command}" }) { agent ->
@@ -145,8 +153,7 @@ fun SettingsScreen(nav: Navigator) {
                     agent,
                     version = agents[agent],
                     work = work?.takeIf { it.agent == agent },
-                    // One job at a time: not during the setup, an update or another install.
-                    enabled = setup == Setup.State.Ready && update !is Setup.Update.Running && (work == null || work?.error != null),
+                    enabled = idle,
                     // The app scope: the install continues when this screen closes.
                     onInstall = { app.scope.launch { app.setup.install(agent) } },
                     onRemove = { removing = agent },
@@ -155,15 +162,16 @@ fun SettingsScreen(nav: Navigator) {
             item(key = "h-env") { SectionHeader("Environment") }
             item(key = "env") {
                 ListItem(
-                    headlineContent = { Text(opencode?.let { "opencode $it" } ?: "opencode is not installed") },
-                    supportingContent = { Text("Alpine Linux 3.24, git, gh") },
                     leadingContent = { Icon(Icons.Robot, null) },
-                )
+                    supportingContent = { Text("With Alpine Linux, git and gh") },
+                ) { Text(opencode?.let { "opencode $it" } ?: "opencode is not installed") }
             }
             item(key = "update") {
                 val state = update
                 ListItem(
-                    headlineContent = { Text("Update") },
+                    // The app scope: the update continues when this screen closes.
+                    onClick = { app.scope.launch { app.setup.update() } },
+                    enabled = idle,
                     supportingContent = {
                         Text(
                             when (state) {
@@ -186,16 +194,12 @@ fun SettingsScreen(nav: Navigator) {
                             }
                         }
                     },
-                    // The app scope: the update continues when this screen closes.
-                    // Not while an agent installs: the setup lock is taken, and the tap did nothing.
-                    modifier = Modifier.clickable(enabled = setup == Setup.State.Ready && state !is Setup.Update.Running && (work == null || work?.error != null)) {
-                        app.scope.launch { app.setup.update() }
-                    },
-                )
+                ) { Text("Update") }
             }
             item(key = "reset") {
                 ListItem(
-                    headlineContent = { Text("Reset the environment") },
+                    onClick = { resetting = true },
+                    enabled = !resetRunning,
                     supportingContent = {
                         Text(
                             resetError ?: "Deletes the Linux system and all repositories on this phone",
@@ -208,8 +212,7 @@ fun SettingsScreen(nav: Navigator) {
                     } else {
                         null
                     },
-                    modifier = Modifier.clickable(enabled = !resetRunning) { resetting = true },
-                )
+                ) { Text("Reset the environment") }
             }
             item(key = "h-support") { SectionHeader("Support") }
             item(key = "donate") { LinkRow("Donate bitcoin", "btcpay.priorato.org", Icons.Bitcoin, DONATE_URL) }
@@ -227,11 +230,29 @@ fun SettingsScreen(nav: Navigator) {
     }
 
     if (loggingIn) LoginSheet(onDismiss = { loggingIn = false })
+    if (loggingOut) {
+        AlertDialog(
+            onDismissRequest = { loggingOut = false },
+            title = { Text("Log out of GitHub?") },
+            text = { Text("Automa deletes the token on this phone. Open sessions keep it until they close.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    loggingOut = false
+                    logoutError = null
+                    // The app scope: the logout has two steps, and a stop between them left a login with no token.
+                    app.scope.launch {
+                        runCatching { app.github.logout() }.onSuccess { loggedOut = true }.onFailure { logoutError = userText(it) }
+                    }
+                }) { Text("Log out") }
+            },
+            dismissButton = { TextButton(onClick = { loggingOut = false }) { Text("Cancel") } },
+        )
+    }
     removing?.let { agent ->
         AlertDialog(
             onDismissRequest = { removing = null },
             title = { Text("Remove ${agent.label}?") },
-            text = { Text("Automa deletes the program. Your login and settings stay in the home folder (~/.${agent.command}).") },
+            text = { Text("Automa deletes the program. Your login and settings stay in the home folder (~/${agent.settings}).") },
             confirmButton = {
                 TextButton(onClick = {
                     removing = null
@@ -253,7 +274,7 @@ fun SettingsScreen(nav: Navigator) {
                     resetError = null
                     // The app scope: the reset continues when this screen closes. The sessions and the chat agents end
                     // first: they must not write into the guest during the delete (review SEC-16, DS-L-07).
-                    val reset = app.scope.async { app.setup.reset { app.sessions.stopAll(); app.chats.stopAll() } }
+                    val reset = app.scope.async { app.setup.reset { app.repos.stop(); app.sessions.stopAll(); app.chats.stopAll() } }
                     // This screen waits for the reset, so that it can show an error (review KM-P-05).
                     scope.launch {
                         runCatching { reset.await() }
@@ -273,18 +294,17 @@ fun SettingsScreen(nav: Navigator) {
 private fun LinkRow(title: String, text: String, icon: ImageVector, url: String) {
     val context = LocalContext.current
     ListItem(
-        headlineContent = { Text(title) },
-        supportingContent = { Text(text) },
+        onClick = { openLink(context, url) },
         leadingContent = { Icon(icon, null) },
-        modifier = Modifier.clickable { openLink(context, url) },
-    )
+        supportingContent = { Text(text) },
+    ) { Text(title) }
 }
 
 /** The download size and the size on the phone (estimates, DESIGN §3). */
 private fun size(agent: Agent) = when (agent) {
-    Agent.Claude -> "download 101 MB, 290 MB on the phone"
-    Agent.Codex -> "download 86 MB, 290 MB on the phone"
-    Agent.Antigravity -> "download 96 MB, 275 MB on the phone"
+    Agent.Claude -> "download 117 MB, 319 MB on the phone"
+    Agent.Codex -> "download 89 MB, 298 MB on the phone"
+    Agent.Antigravity -> "download 85 MB, 275 MB on the phone"
     Agent.Opencode -> ""
 }
 
@@ -292,21 +312,18 @@ private fun size(agent: Agent) = when (agent) {
 @Composable
 private fun AgentRow(agent: Agent, version: String?, work: Agents.Work?, enabled: Boolean, onInstall: () -> Unit, onRemove: () -> Unit) {
     val error = work?.error
-    ListItem(
-        headlineContent = { Text(if (version != null) "${agent.label} $version" else agent.label) },
-        supportingContent = {
+    val supporting = @Composable {
             Text(
                 when {
                     error != null -> userText(error)
                     work != null -> work.text
-                    version != null -> "Tap a repository: chat or terminal. Log in with your account in the terminal at the first start."
+                    version != null -> "Log in with your account in its terminal at the first start."
                     else -> "Tap to install (${size(agent)})"
                 },
                 color = if (error != null) MaterialTheme.colorScheme.error else Color.Unspecified,
             )
-        },
-        leadingContent = { Icon(Icons.Robot, null) },
-        trailingContent = {
+    }
+    val trailing = @Composable {
             when {
                 work != null && error == null -> {
                     val progress = work.progress
@@ -318,7 +335,12 @@ private fun AgentRow(agent: Agent, version: String?, work: Agents.Work?, enabled
                 }
                 version != null -> IconButton(onClick = onRemove, enabled = enabled) { Icon(Icons.Delete, "Remove ${agent.label}") }
             }
-        },
-        modifier = if (version == null) Modifier.clickable(enabled = enabled, onClick = onInstall) else Modifier,
-    )
+    }
+    val icon = @Composable { Icon(Icons.Robot, null) }
+    if (version == null) {
+        // Not grey while it installs: the row then shows the progress.
+        ListItem(onClick = onInstall, enabled = enabled || work != null, leadingContent = icon, supportingContent = supporting, trailingContent = trailing) { Text(agent.label) }
+    } else {
+        ListItem(leadingContent = icon, supportingContent = supporting, trailingContent = trailing) { Text("${agent.label} $version") }
+    }
 }

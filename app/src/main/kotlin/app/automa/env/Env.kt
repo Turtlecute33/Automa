@@ -3,6 +3,7 @@ package app.automa.env
 import android.content.Context
 import app.automa.chat.Pipe
 import app.automa.data.Secrets
+import app.automa.files.HomeProvider
 import app.automa.term.SessionService
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
@@ -11,6 +12,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.runInterruptible
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.nio.file.Files
 import java.security.SecureRandom
 import java.util.Base64
 import java.util.UUID
@@ -33,10 +35,23 @@ class Env(private val context: Context, private val secrets: Secrets) {
     /** A host file in the guest: [guestPath] starts with `/`. */
     fun file(guestPath: String) = File(rootfs, guestPath.removePrefix("/"))
 
+    /**
+     * True when the user has no file at [guestPath] in the home folder. A symbolic link there, or in a folder above it (for
+     * example to a dotfiles folder), is a file of the user: the app reads the target of a guest link as a host path, so it
+     * cannot look at the file, and a write through the link fails.
+     */
+    fun absent(guestPath: String) = absent(file(guestPath), home)
+
+    /** Tells the Files app that the home folder came, went or got locked ([HomeProvider]). */
+    fun homeChanged() = HomeProvider.rootsChanged(context)
+
     /** The PRoot command line that runs the guest [program] in the guest folder [cwd]. argv[0] is [proot]. */
     fun argv(cwd: String, program: List<String>): List<String> = listOf(
         proot, "--kill-on-exit", "--link2symlink", "-L", "-0", "-r", rootfs.path,
-        "-b", "/dev", "-b", "/proc", "-b", "/sys", "-w", cwd,
+        "-b", "/dev", "-b", "/proc", "-b", "/sys",
+        // The Android linker and system libraries, for Antigravity: Google has only an Android build of it that can run
+        // here (DESIGN §3). Each app can read these folders.
+        "-b", "/system", "-b", "/apex", "-b", "/linkerconfig/ld.config.txt", "-w", cwd,
         // Only the guest variables go on: the PRoot variables point to host paths.
         "/usr/bin/env", "-u", "LD_LIBRARY_PATH", "-u", "PROOT_LOADER", "-u", "PROOT_TMP_DIR",
     ) + program
@@ -50,7 +65,7 @@ class Env(private val context: Context, private val secrets: Secrets) {
         return withContext(Dispatchers.IO) {
             tmp.mkdirs()
             // An error here (a full disk) must not stop the start: the old servers stay.
-            runCatching { Dns.write(context, file("/etc/resolv.conf")) }
+            val _ = runCatching { Dns.write(context, file("/etc/resolv.conf")) }
             GUEST + secret + mapOf(
                 "LD_LIBRARY_PATH" to lib,
                 "PROOT_LOADER" to "$lib/libproot-loader.so",
@@ -72,7 +87,7 @@ class Env(private val context: Context, private val secrets: Secrets) {
             val reader = launch(Dispatchers.IO) {
                 // Pipe.lines: a line has a length limit (a git server can send one very long "remote:" line). Each line
                 // also splits at a carriage return, as readLine does (progress text).
-                runCatching { Pipe.lines(process.inputStream) { it.split('\r').forEach(line) } }
+                val _ = runCatching { Pipe.lines(process.inputStream) { it.split('\r').forEach(line) } }
             }
             try {
                 runInterruptible(Dispatchers.IO) { process.waitFor() }.also { reader.join() }
@@ -122,6 +137,26 @@ class Env(private val context: Context, private val secrets: Secrets) {
     companion object {
         const val HOME = "/root"
         const val REPOS = "/root/repos"
+
+        /** [Env.absent] for the host path [file] below the host path [home]. */
+        fun absent(file: File, home: File) =
+            generateSequence(file) { it.parentFile }.takeWhile { it != home }.none { Files.isSymbolicLink(it.toPath()) } && !file.exists()
+
+        /** The name of the guest folder [dir] on the screen: `~` for the home folder. */
+        fun name(dir: String) = if (dir == HOME) "~" else dir.substringAfterLast('/')
+
+        /**
+         * True for a guest file that holds a login of Claude Code, Codex, Antigravity (with no keyring, and its plugin
+         * logins), opencode or gh. No screen and no other app gets them (review SEC-22, DS-L-28). Claude Code keeps the
+         * key of a Console login in ~/.claude.json, and copies of that file.
+         */
+        fun isLogin(path: String) = path in LOGINS || path.startsWith("$HOME/.claude.json") || path.startsWith("$HOME/.claude/backups/")
+
+        private val LOGINS = listOf(
+            ".claude/.credentials.json", ".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token",
+            ".config/antigravity/plugin-secrets.json", ".local/share/opencode/auth.json", ".config/gh/hosts.yml",
+        ).mapTo(HashSet()) { "$HOME/$it" }
+
         private const val STOP_MS = 3000L
 
         /** The base guest environment. The opencode privacy flags are in /etc/profile.d/automa.sh. */

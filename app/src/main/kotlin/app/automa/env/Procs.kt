@@ -32,7 +32,7 @@ object Procs {
     }
 
     /** SIGKILL to each of [pids], the last first (the children before their parents). */
-    private fun signal(pids: List<Int>) = pids.asReversed().forEach { runCatching { Os.kill(it, OsConstants.SIGKILL) } }
+    private fun signal(pids: List<Int>) = pids.asReversed().forEach { val _ = runCatching { Os.kill(it, OsConstants.SIGKILL) } }
 
     /**
      * True when the /proc/<pid>/stat line [stat] is of a process that runs. No line (no process) and the states Z and

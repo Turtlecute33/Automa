@@ -44,11 +44,11 @@ class AgentsTest {
             """{"version": "$version", "url": "$url", "sha512": "$sha512"}"""
         // The pin is a release from the manifest of Google.
         assertEquals(Agents.pinned(Agent.Antigravity), Agents.agy(json()))
-        // The link must be the musl arm64 file of the same version in Google storage.
-        assertFailsWith<IOException> { Agents.agy(json(version = "1.5.28")) }
-        assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("linux-arm-musl/cli_linux_arm64_musl", "linux-arm/cli_linux_arm64"))) }
+        // The link must be the Android arm64 file of the same version in Google storage.
+        assertFailsWith<IOException> { Agents.agy(json(version = "1.6.5")) }
+        assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("android-arm/cli_android_arm64", "linux-arm/cli_linux_arm64"))) }
         assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("storage.googleapis.com", "storage.example.com"))) }
-        assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("1.5.27-", "1.5.27-1/../"))) }
+        assertFailsWith<IOException> { Agents.agy(json(url = Pins.AGY_URL.replace("${Pins.AGY_VERSION}-", "${Pins.AGY_VERSION}-1/../"))) }
         assertFailsWith<IOException> { Agents.agy(json(sha512 = sha)) }
         assertFailsWith<IOException> { Agents.agy("<html>") }
     }

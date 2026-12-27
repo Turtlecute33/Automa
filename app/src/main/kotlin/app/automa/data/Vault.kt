@@ -37,9 +37,6 @@ class Vault {
         }
     }
 
-    fun encryptString(plain: String): ByteArray = encrypt(plain.toByteArray(Charsets.UTF_8))
-    fun decryptString(blob: ByteArray): String = decrypt(blob).toString(Charsets.UTF_8)
-
     private fun loadOrCreateKey(): SecretKey {
         val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
         (store.getKey(ALIAS, null) as SecretKey?)?.let { return it }

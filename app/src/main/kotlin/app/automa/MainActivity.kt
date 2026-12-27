@@ -1,5 +1,6 @@
 package app.automa
 
+import android.app.KeyguardManager
 import android.graphics.Color
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
@@ -16,6 +17,7 @@ import androidx.activity.viewModels
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material3.Button
 import androidx.compose.material3.Icon
@@ -25,10 +27,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.automa.ui.DonatePrompt
 import app.automa.ui.Icons
@@ -113,13 +119,24 @@ class MainActivity : ComponentActivity() {
 
 @Composable
 private fun LockScreen(onUnlock: () -> Unit) {
-    LaunchedEffect(Unit) { onUnlock() }
+    val keyguard = LocalContext.current.getSystemService(KeyguardManager::class.java)
+    var secure by remember { mutableStateOf(keyguard.isDeviceSecure) }
+    LifecycleResumeEffect(Unit) {
+        secure = keyguard.isDeviceSecure
+        onPauseOrDispose {}
+    }
+    LaunchedEffect(secure) { if (secure) onUnlock() }
     Column(
         Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(24.dp, Alignment.CenterVertically),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Icon(Icons.Lock, null, Modifier.size(48.dp))
-        Button(onClick = onUnlock) { Text("Unlock") }
+        if (secure) {
+            Button(onClick = onUnlock) { Text("Unlock") }
+        } else {
+            // The user took the screen lock away after the app lock came on: the prompt then only gives an error.
+            Text("This phone has no screen lock now. Set one in the Android settings to open Automa.", Modifier.padding(horizontal = 32.dp), textAlign = TextAlign.Center)
+        }
     }
 }

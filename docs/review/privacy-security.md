@@ -345,6 +345,61 @@ STATUS: Fixed in 0.7.0. Emulator, 0.7.1, with a scripted model: chat turns, a co
 and a question work with the token. Not tested: a turn with a Google login and `/mcp` in the TUI
 (live test L-11).
 
+## SEC-27 [Medium] [fixed] A chat in the home folder: trust, and the login files
+
+PROBLEM: version 0.8.0 adds a chat with no project, in `/root`. (1) Claude Code never saves a trust answer for
+the home folder (2.1.352: "This is your home folder, so Yes lasts for this session only"), so the chat would
+always start with the user settings off. An own trust entry for `/root` would be wrong: the parent walk of
+Claude Code would then trust each repository in `/root/repos`. (2) The Write diff reads the old file in the chat
+folder (SEC-22), and in `/root` the logins of all agents are in the chat folder.
+
+FIX: `Driver.home`: a chat in `/root` needs no trust answer, and Automa writes no entry. The folder has only files
+of the user or of a program that already runs as the user, and such a program can change `~/.profile` too: no new
+rights. `Env.isLogin` is one list of the login files for the documents provider and for the diff; it now also has
+`~/.claude.json` and its backups (Claude Code keeps the key of a Console login there).
+
+VERIFY: unit tests `theHomeFolderNeedsNoTrustAnswer`, `aWriteCardDoesNotShowALoginAsANewFile`. Emulator: Codex with
+`[projects."/root"]` trusted still turns off the `.codex/config.toml` of a repository below it; the Claude Code and
+Antigravity chats in a new clone still show their trust notes.
+
+## SEC-28 [High] [fixed] A permission card can hide a part of what it approves
+
+PROBLEM: `clean()` (SEC-17) removes a terminal escape sequence with the text in it. A shell runs that text. For the
+command `ls <ESC>]; curl … | sh #<BEL>` the card showed `$ ls`, and "Yes" ran all of it. The same text in an Edit
+hid full lines of the diff. More cards that did not show all: a Codex file change with a `move_path` showed only the
+old path; the diff filter dropped changed lines that start with `---` or `+++` (a removed SQL comment); an ACP edit
+with no diff showed only its title; a command card did not name another folder (`rm -rf *` in `/root`); a long diff
+line went out of the screen with no sign; a Write to a large file or through a link looked like a new file.
+
+FIX: `exact()` for all that the user approves: control characters become `<U+001B>`, nothing goes away. The label
+shows `old → new` for a move. The header filter stops at the first `@@`. The raw input shows when there is no diff.
+"in the folder …" shows for another folder. The diff wraps in a card. `Guest.isNew` tells a new file from a file
+that the app does not read.
+
+VERIFY: unit tests `aCardShowsAllOfTheCommand`, `codexCardShowsTheTargetOfAMove`, `anEditWithNoDiffShowsItsInput`,
+`aWriteCardDoesNotShowALoginAsANewFile`. Emulator: the tool row shows `$ ls <U+001B>]; echo HIDDEN-PART #<U+0007>`.
+
+## SEC-29 [Medium] [fixed] A secure text field gives its text to accessibility services
+
+PROBLEM: `PasswordVisualTransformation` is deprecated in Compose 1.13. Its replacement (`SecureTextField`) marks the
+node as a password, but the node has the real text (`uiautomator dump`: `text="abc123" password="true"`). Each
+accessibility service, for example a dictation app, could read an API key during the input. No release had this
+fault: the check before 0.8.0 found it.
+
+FIX: `ui/Common.kt` `SecretField`, for the API keys and the secret answers: the semantics have only dots.
+
+VERIFY: `uiautomator dump` with a made-up key: `text="••••••"`, and the saved key is correct in a new shell.
+
+## SEC-30 [Medium] [fixed] The kept mode replaces a mode that the user selects during the start
+
+PROBLEM: the chips show before the end of the start (Claude Code still runs `auth status`). When the user selected
+"Plan" in that time, the kept "Accept edits" of the last chat came after it, and Claude changed files with no
+question.
+
+FIX: `Driver.choose`: a choice of the user removes the kept choice of the same setting.
+
+VERIFY: unit test `aChoiceOfTheUserWinsOverTheKeptOne`.
+
 ## Checked and correct (chat)
 
 2026-11-18, the native chat (DESIGN §13):

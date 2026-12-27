@@ -32,7 +32,7 @@ class PipeTest {
         val process = ProcessBuilder("sleep", "60").start()
         try {
             val pipe = pipe(process)
-            thread(isDaemon = true) { runCatching { pipe.send(JSONObject().put("text", "x".repeat(1 shl 20))) } }
+            thread(isDaemon = true) { val _ = runCatching { pipe.send(JSONObject().put("text", "x".repeat(1 shl 20))) } }
             Thread.sleep(300)
             val stop = thread(isDaemon = true) { pipe.stop() }
             stop.join(10_000)

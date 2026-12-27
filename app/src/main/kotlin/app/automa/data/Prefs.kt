@@ -2,10 +2,10 @@ package app.automa.data
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.provider.DocumentsContract
 import androidx.core.content.edit
 import app.automa.chat.Setting
 import app.automa.env.Agent
+import app.automa.files.HomeProvider
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -39,7 +39,7 @@ class Prefs(private val context: Context) {
         _lock.value = on
         prefs.edit { putBoolean(LOCK, on) }
         // The Files app reads the roots again: no home folder while the lock is on.
-        context.contentResolver.notifyChange(DocumentsContract.buildRootsUri("${context.packageName}.home"), null)
+        HomeProvider.rootsChanged(context)
     }
 
     /**

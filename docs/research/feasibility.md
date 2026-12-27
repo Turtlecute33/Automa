@@ -136,3 +136,19 @@ reads it, and the terminal shows the host and an Open button.
   The open session keeps the foreground service, so the server keeps the network (F-9).
 
 VERIFY: the browser part of both logins on the Pixel (owner, L-8).
+
+## F-12 Antigravity: the musl build is gone, the Android build runs (2026-12-27, emulator API 37)
+
+- Google removed the musl build: `manifests/linux_arm64_musl.json` and the 1.5.27 file in Google storage give HTTP
+  404, and `install.sh` refuses musl systems ("requires a glibc-based Linux distribution"). Thus the install and the
+  update of Automa 0.7.1 fail. An installed 1.5.27 or 1.6.0 still runs.
+- `manifests/android_arm64.json` has an Android build ("Termux needs the Bionic build"): 1.6.4, a dynamic Bionic
+  program (`/system/bin/linker64`, `libc.so`, `liblog.so`), 288 MB, download 89 MB.
+- In the guest it needs `-b /system -b /apex`. Without `/linkerconfig/ld.config.txt`, the linker writes a warning.
+  `agy --version`, the terminal UI and `agy acp` run. Its commands run in the guest `bash` (`uname -o`: Linux).
+- `run-as` gives a wrong result again: "lookup localhost: no such host". In the app domain it works.
+- 1.6.4 has a shared server (`agy server start`), but the terminal UI and `agy acp` do not start it: one process,
+  which ends with the session.
+- 1.6.4 needs one `authenticate` call for an API key; after it, new processes log in silently.
+
+VERIFY: a Google login and a task on the Pixel (owner, L-11). GrapheneOS uses its hardened memory for Bionic programs.

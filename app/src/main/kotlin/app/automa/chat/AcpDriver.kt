@@ -10,7 +10,6 @@ import org.json.JSONObject
 abstract class AcpDriver(dir: String) : Driver(dir) {
     private val rpc = Rpc(::write, ::request, ::notify)
     protected var session = ""
-    protected var version = ""
     protected var turns = 0
 
     /** The text of the main agent in the turn that runs now. */
@@ -32,7 +31,7 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
         // Also after an error: the composer must not stay in "Starting" (review KM-M-30).
         try {
             limited {
-                val init = rpc.call(
+                rpc.call(
                     "initialize",
                     JSONObject().put("protocolVersion", 1).put(
                         "clientCapabilities",
@@ -40,7 +39,6 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
                             .put("elicitation", JSONObject().put("form", JSONObject())),
                     ).put("clientInfo", JSONObject().put("name", "automa").put("version", "1")),
                 )
-                version = init.optJSONObject("agentInfo")?.str("version").orEmpty()
                 try {
                     val s = rpc.call("session/new", JSONObject().put("cwd", dir).put("mcpServers", JSONArray()))
                     session = s.str("sessionId")
@@ -149,19 +147,25 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
         val content = t.optJSONArray("content").objects()
         val output = content.filter { it.str("type") == "content" }.joinToString("\n") { it.optJSONObject("content")?.str("text").orEmpty() }
         val diffs = content.filter { it.str("type") == "diff" }.map {
-            Diff.of(Tools.short(it.str("path"), dir), clean(it.str("oldText")), clean(it.str("newText"))).files.first()
+            Diff.of(Tools.short(it.str("path"), dir), exact(it.str("oldText")), exact(it.str("newText"))).files.first()
         }
         val meta = t.optJSONObject("rawOutput")?.optJSONObject("metadata")
         val patch = diffs.ifEmpty {
-            meta?.str("diff")?.takeIf { it.isNotBlank() }?.let { listOf(Diff.unified(Tools.short(input.str("filePath"), dir), clean(it)).files.first()) }
-                ?: meta?.optJSONArray("files").objects().map { Diff.unified(Tools.short(it.str("filePath"), dir), clean(it.str("patch"))).files.first() }
+            meta?.str("diff")?.takeIf { it.isNotBlank() }?.let { listOf(Diff.unified(Tools.short(input.str("filePath"), dir), exact(it)).files.first()) }
+                ?: meta?.optJSONArray("files").objects().map { Diff.unified(Tools.short(it.str("filePath"), dir), exact(it.str("patch"))).files.first() }
         }
         // Antigravity names the command "CommandLine".
         val command = input.str("command").ifEmpty { input.str("CommandLine") }
+        val cwd = listOf("workdir", "cwd", "Cwd").firstNotNullOfOrNull { name -> input.str(name).ifEmpty { null } }.orEmpty()
         return Entry.Tool(
             key, kind,
-            clean(t.str("title").ifEmpty { name.ifEmpty { "Tool" } }).take(200),
-            if (command.isNotEmpty()) "$ " + clean(command) else if (kind == Kind.Edit) null else Tools.text(input).takeIf { input.length() > 0 },
+            exact(t.str("title").ifEmpty { name.ifEmpty { "Tool" } }).take(200),
+            when {
+                command.isNotEmpty() -> listOfNotNull("$ " + cut(exact(command), Tools.INPUT), Tools.folder(cwd, dir)).joinToString("\n")
+                // The diff is the input of an edit. With no diff, the raw input is all that a permission card can show.
+                patch.isNotEmpty() || input.length() == 0 -> null
+                else -> Tools.text(input)
+            },
             clean(output).takeLast(OUTPUT).ifEmpty { null },
             patch.takeIf { it.isNotEmpty() }?.let(::Diff),
             when (t.str("status")) {
@@ -244,11 +248,6 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
                 }
                 Ask.Questions(key, questions)
             }
-            // opencode 1.x writes an approved edit itself and also sends it here: write nothing (research OC-8).
-            "fs/write_text_file" -> {
-                rpc.reply(id, JSONObject.NULL)
-                return
-            }
             else -> {
                 rpc.refuse(id, -32601, "Method not found")
                 return
@@ -282,11 +281,7 @@ abstract class AcpDriver(dir: String) : Driver(dir) {
 
     override suspend fun send(text: String) = act { prompt(text) }
 
-    /** False when [text] must not go to the agent (a note tells why). */
-    protected open fun accepts(text: String) = true
-
     protected suspend fun prompt(text: String) {
-        if (!accepts(text)) return
         add(Entry.User(key("user"), text))
         update { it.copy(busy = true) }
         last = ""

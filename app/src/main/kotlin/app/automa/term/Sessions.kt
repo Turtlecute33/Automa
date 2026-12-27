@@ -59,7 +59,7 @@ class Sessions(private val context: Context, private val env: Env) : TerminalSes
         val program = if (agent != null) listOf("/bin/bash", "-lc", "${launch ?: agent.launch}; exec bash -l") else listOf("/bin/bash", "-l")
         val argv = env.argv(dir, program).toTypedArray()
         val session = TerminalSession(env.proot, context.cacheDir.path, argv, environment, TRANSCRIPT_ROWS, this)
-        val name = if (dir == Env.HOME) "~" else dir.substringAfterLast('/')
+        val name = Env.name(dir)
         val tab = Tab(id, if (agent != null) "$name · ${agent.label}" else name, dir)
         entries += Entry(tab, session)
         publish()
@@ -121,7 +121,7 @@ class Sessions(private val context: Context, private val env: Env) : TerminalSes
         val shown = view?.takeIf { it.isAttachedToWindow && it.hasWindowFocus() }?.currentSession
         if (shown !== session) return
         // A very large selection is over the Binder limit: then no copy, and no crash on the main thread.
-        runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Terminal", text)) }
+        val _ = runCatching { context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Terminal", text)) }
     }
 
     override fun onPasteTextFromClipboard(session: TerminalSession?) {

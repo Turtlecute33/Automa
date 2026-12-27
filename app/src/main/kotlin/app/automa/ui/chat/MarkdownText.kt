@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import android.content.Intent
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.TextButton
@@ -33,6 +32,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import app.automa.term.Look
+import app.automa.ui.openLink
 
 /** JetBrains Mono, read at app start off the main thread ([Look.font]); the system monospace font until then. */
 val Mono: FontFamily get() = Look.cached?.let { FontFamily(it) } ?: FontFamily.Monospace
@@ -126,7 +126,7 @@ private fun LinkDialog(url: String, onDismiss: () -> Unit) {
         confirmButton = {
             TextButton(onClick = {
                 onDismiss()
-                runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                openLink(context, url)
             }) { Text("Open") }
         },
         dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },

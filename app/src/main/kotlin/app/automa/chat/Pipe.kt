@@ -47,7 +47,7 @@ class Pipe private constructor(private val process: Process, private val mark: S
     fun stop() {
         // The end of stdin on its own thread: when the agent reads nothing, a send waits in the full pipe with the lock,
         // and the kill must still come. After the kill, the waiting write fails and the close ends.
-        thread(name = "automa-stdin-close") { runCatching { synchronized(this@Pipe) { writer.close() } } }
+        thread(name = "automa-stdin-close") { val _ = runCatching { synchronized(this@Pipe) { writer.close() } } }
         if (!process.waitFor(GRACE_MS, TimeUnit.MILLISECONDS)) Procs.child(mark)?.let(Procs::kill)
         process.destroy()
     }

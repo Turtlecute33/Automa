@@ -39,6 +39,17 @@ class Tff(private val env: Env, private val secrets: Secrets) {
         _status.value = if (count != null) Status.Loaded(count) else Status.NoKey
     }
 
+    /** Shows [Status.Loading] while [block] waits for its turn and loads the list ([load]). */
+    suspend fun pending(block: suspend () -> Unit) {
+        _status.value = Status.Loading
+        try {
+            block()
+        } finally {
+            // [load] did not run (no guest system any more).
+            if (_status.value == Status.Loading) withContext(NonCancellable) { check() }
+        }
+    }
+
     /**
      * Gets the model list and writes the managed config. The caller holds the setup lock and the guest system
      * exists (a write into a missing rootfs would make an empty one, review SEC-7). Throws on failure.

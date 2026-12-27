@@ -53,20 +53,26 @@ class AutomaApp : Application() {
         }
         super.onCreate()
         scope.launch(Dispatchers.IO) {
-            // Each step on its own: a failed step must not keep the splash screen for ever or stop the app. A guest
-            // program can make a folder with no permissions where a step deletes (review DS-L-19, KM-L-05).
-            listOf<suspend () -> Unit>(
-                { prefs.load() },
+            // The app lock, the setup state and the list of the first screen. The rest does not hold the splash screen: the
+            // Keystore, the font, and the delete of an old guest system (some seconds after a stopped reset).
+            steps({ prefs.load() }, { setup.check() }, { repos.refresh() })
+            _ready.value = true
+            steps(
+                { github.cleanUp() },
                 { secrets.load() },
                 { github.repair() },
-                { setup.check() },
                 { tff.check() },
                 { Look.font(this@AutomaApp) },
-                { github.cleanUp() },
-            ).forEach { step -> runCatching { step() } }
-            _ready.value = true
+                { setup.sweep() },
+            )
         }
     }
+
+    /**
+     * Runs each step on its own: a failed step must not keep the splash screen for ever or stop the app. A guest program
+     * can make a folder with no permissions where a step deletes (review DS-L-19, KM-L-05).
+     */
+    private suspend fun steps(vararg steps: suspend () -> Unit) = steps.forEach { step -> val _ = runCatching { step() } }
 }
 
 val Context.app: AutomaApp get() = applicationContext as AutomaApp

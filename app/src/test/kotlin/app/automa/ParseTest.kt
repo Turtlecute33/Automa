@@ -66,6 +66,23 @@ class ParseTest {
     }
 
     @Test
+    fun aLinkOfTheUserIsNotAbsent() {
+        // ~/.config/opencode -> /root/dotfiles: the setup must not write there, and must not stop (the target is a guest path).
+        val home = java.nio.file.Files.createTempDirectory("automa-home").toFile()
+        try {
+            val config = java.io.File(home, ".config/opencode/opencode.json")
+            assertTrue(app.automa.env.Env.absent(config, home))
+            java.io.File(home, ".config").mkdirs()
+            java.nio.file.Files.createSymbolicLink(java.io.File(home, ".config/opencode").toPath(), java.nio.file.Paths.get("/root/dotfiles/opencode"))
+            assertFalse(app.automa.env.Env.absent(config, home))
+            java.io.File(home, "file").writeText("x")
+            assertFalse(app.automa.env.Env.absent(java.io.File(home, "file"), home))
+        } finally {
+            app.automa.env.Tree.delete(home)
+        }
+    }
+
+    @Test
     fun setupPlan() {
         assertEquals(listOf(Step.Rootfs, Step.Configure, Step.Packages, Step.Opencode), Setup.plan(false, null))
         assertEquals(listOf(Step.Configure, Step.Packages), Setup.plan(true, Pins.OPENCODE_VERSION))

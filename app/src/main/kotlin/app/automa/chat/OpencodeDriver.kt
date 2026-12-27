@@ -23,16 +23,6 @@ class OpencodeDriver(dir: String, @Suppress("unused") private val guest: Guest) 
 
     override fun refused(e: Rpc.Error) = if ("model" in (e.message ?: "")) update { it.copy(login = NO_MODEL) } else super.refused(e)
 
-    override fun accepts(text: String): Boolean {
-        // opencode 1.x drops a text that starts with an unknown /command (research OC-14).
-        val command = text.trim().takeIf { it.startsWith("/") }?.drop(1)?.substringBefore(' ')
-        if (version.startsWith("1.") && command != null && command != "compact" && flow.value.commands.none { it.id == command }) {
-            note("opencode has no command /$command. To send the text, do not start it with /.", error = true)
-            return false
-        }
-        return true
-    }
-
     override fun ended(reason: String) {
         // Only a plan that came to its end: after a Stop, a Reject, the length limit or a refusal, the text is not a full
         // plan (Codex also asks only after a completed turn).
@@ -49,11 +39,14 @@ class OpencodeDriver(dir: String, @Suppress("unused") private val guest: Guest) 
 
     override suspend fun local(ask: Ask, answer: Answer): Boolean {
         if (ask.id != PLAN) return false
-        done(PLAN)
-        if ((answer as? Answer.Pick)?.choice?.id == "build") {
-            set(Setting.Mode, "build")
-            prompt("Do the plan.")
+        val build = (answer as? Answer.Pick)?.choice?.id == "build"
+        // The card closes after the mode change: an agent with no card is free, and a message of the queue went first.
+        try {
+            if (build) set(Setting.Mode, "build")
+        } finally {
+            done(PLAN)
         }
+        if (build) prompt("Do the plan.")
         return true
     }
 

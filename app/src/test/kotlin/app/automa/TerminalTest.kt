@@ -374,7 +374,7 @@ class TerminalTest {
         // KM-N-04: the session kept the environment (with the secrets) for its whole life, also after its process ended.
         val session = TerminalSession("/bin/false", "/", arrayOf(), arrayOf("TOKEN=secret"), 100, Client)
         // The JVM has no native library, so the start fails, but only after the drop.
-        runCatching { session.updateSize(80, 24, 10, 20) }
+        val _ = runCatching { session.updateSize(80, 24, 10, 20) }
         assertNull(TerminalSession::class.java.getDeclaredField("mEnv").apply { isAccessible = true }.get(session))
     }
 }

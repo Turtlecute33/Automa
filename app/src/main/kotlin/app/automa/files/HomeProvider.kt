@@ -1,9 +1,11 @@
 package app.automa.files
 
+import android.content.Context
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.os.CancellationSignal
 import android.os.ParcelFileDescriptor
+import android.provider.DocumentsContract
 import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
@@ -11,6 +13,7 @@ import android.webkit.MimeTypeMap
 import app.automa.R
 import app.automa.app
 import app.automa.data.Prefs
+import app.automa.env.Env
 import app.automa.env.Tree
 import java.io.File
 import java.io.FileNotFoundException
@@ -48,9 +51,10 @@ class HomeProvider : DocumentsProvider() {
         val cursor = MatrixCursor(projection ?: DOCUMENT_COLUMNS)
         val root = home
         file(parentId).listFiles().orEmpty()
-            .filter { it.canonicalPath == it.path && inside(root, it) && "$parentId/${it.name}" !in LOGINS }
+            .filter { it.canonicalPath == it.path && inside(root, it) && !isLogin("$parentId/${it.name}") }
             .sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))
             .forEach { row(cursor, "$parentId/${it.name}", it) }
+        cursor.setNotificationUri(requireContext().contentResolver, children(parentId))
         return cursor
     }
 
@@ -67,10 +71,11 @@ class HomeProvider : DocumentsProvider() {
         var name = base
         var n = 1
         while (File(parent, name).exists()) name = "$base (${n++})"
-        if ("$parentId/$name" in LOGINS) throw FileNotFoundException("Cannot create $name")
+        if (isLogin("$parentId/$name")) throw FileNotFoundException("Cannot create $name")
         val created = File(parent, name)
         val ok = if (mimeType == Document.MIME_TYPE_DIR) created.mkdir() else created.createNewFile()
         if (!ok) throw FileNotFoundException("Cannot create $name")
+        requireContext().contentResolver.notifyChange(children(parentId), null)
         return "$parentId/$name"
     }
 
@@ -78,8 +83,13 @@ class HomeProvider : DocumentsProvider() {
         if (documentId == ROOT) throw FileNotFoundException("Cannot delete the home folder")
         file(documentId) // checks the ID, the lock and the place
         // The canonical path of a link is its target: delete the link itself, not the target.
-        Tree.delete(File(file(documentId.substringBeforeLast('/')), documentId.substringAfterLast('/')))
+        val parentId = documentId.substringBeforeLast('/')
+        Tree.delete(File(file(parentId), documentId.substringAfterLast('/')))
+        requireContext().contentResolver.notifyChange(children(parentId), null)
     }
+
+    /** The URI of the file list of [parentId]: an open Files app reads the list again after a change here. */
+    private fun children(parentId: String) = DocumentsContract.buildChildDocumentsUri(authority(requireContext()), parentId)
 
     /** On the real files (review SEC-1): a tree grant must not reach a parent through `..` or a link. */
     override fun isChildDocument(parentDocumentId: String, documentId: String) = runCatching {
@@ -93,7 +103,7 @@ class HomeProvider : DocumentsProvider() {
      * parts (review SEC-1). No symbolic link in the path: a link resolves at each access, so a granted folder that
      * later becomes a link (guest code, or a `git pull` that changes `docs/` into `docs -> ../../.codex`) would give
      * the app that has the grant another part of home. Nothing while the app lock is on, also for grants from before
-     * the lock (SEC-2). Not the login files in [LOGINS].
+     * the lock (SEC-2). Not the login files ([Env.isLogin]).
      */
     private fun file(id: String): File {
         if (Prefs.lockOn(requireContext())) throw FileNotFoundException("Automa is locked")
@@ -101,12 +111,15 @@ class HomeProvider : DocumentsProvider() {
         if (id != ROOT && id.removePrefix("$ROOT/").split('/').any { it.isEmpty() || it == "." || it == ".." }) {
             throw FileNotFoundException("Unknown document")
         }
-        if (id in LOGINS) throw FileNotFoundException("Unknown document")
+        if (isLogin(id)) throw FileNotFoundException("Unknown document")
         val root = home
         val file = File(root, id.removePrefix(ROOT).trimStart('/'))
         if (file.canonicalPath != file.path || !file.exists()) throw FileNotFoundException("Unknown document")
         return file
     }
+
+    /** The document [id] is a login file of an agent: another app does not get it, also with a grant on all of home. */
+    private fun isLogin(id: String) = Env.isLogin(Env.HOME + id.removePrefix(ROOT))
 
     private fun inside(root: File, file: File) = file == root || file.path.startsWith(root.path + File.separator)
 
@@ -132,23 +145,19 @@ class HomeProvider : DocumentsProvider() {
             ?: if (ext in TEXT) "text/plain" else "application/octet-stream"
     }
 
-    private companion object {
-        const val ROOT = "home"
+    companion object {
+        private fun authority(context: Context) = "${context.packageName}.home"
 
-        /**
-         * The login files of Claude Code, Codex, Antigravity (with no keyring, and its plugin logins), opencode and gh. Another
-         * app does not get them, also with a grant on all of home (review DS-L-28).
-         */
-        val LOGINS = listOf(
-            ".claude/.credentials.json", ".codex/auth.json", ".gemini/antigravity-cli/antigravity-oauth-token",
-            ".config/antigravity/plugin-secrets.json", ".local/share/opencode/auth.json", ".config/gh/hosts.yml",
-        ).mapTo(HashSet()) { "$ROOT/$it" }
-        val TEXT = setOf("md", "kt", "kts", "ts", "tsx", "js", "json", "yml", "yaml", "toml", "sh", "py", "rs", "go", "log", "diff", "patch")
-        val ROOT_COLUMNS = arrayOf(
+        /** The Files app reads the roots again: the home folder came or went, or the app lock changed. */
+        fun rootsChanged(context: Context) = context.contentResolver.notifyChange(DocumentsContract.buildRootsUri(authority(context)), null)
+
+        private const val ROOT = "home"
+        private val TEXT = setOf("md", "kt", "kts", "ts", "tsx", "js", "json", "yml", "yaml", "toml", "sh", "py", "rs", "go", "log", "diff", "patch")
+        private val ROOT_COLUMNS = arrayOf(
             Root.COLUMN_ROOT_ID, Root.COLUMN_DOCUMENT_ID, Root.COLUMN_TITLE, Root.COLUMN_SUMMARY, Root.COLUMN_FLAGS,
             Root.COLUMN_ICON, Root.COLUMN_MIME_TYPES,
         )
-        val DOCUMENT_COLUMNS = arrayOf(
+        private val DOCUMENT_COLUMNS = arrayOf(
             Document.COLUMN_DOCUMENT_ID, Document.COLUMN_DISPLAY_NAME, Document.COLUMN_MIME_TYPE, Document.COLUMN_SIZE,
             Document.COLUMN_LAST_MODIFIED, Document.COLUMN_FLAGS,
         )

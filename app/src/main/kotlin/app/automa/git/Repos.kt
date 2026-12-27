@@ -3,11 +3,16 @@ package app.automa.git
 import androidx.compose.runtime.Immutable
 import app.automa.env.Env
 import app.automa.env.Tree
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
@@ -17,20 +22,77 @@ import java.nio.file.Files
 @Immutable
 data class Repo(val name: String, val branch: String?)
 
+/** The clone job: its last output [line] while it runs, then the errors by repository. */
+@Immutable
+data class Clone(val line: String = "", val errors: Map<String, Throwable> = emptyMap()) {
+    val running get() = errors.isEmpty()
+}
+
 /** The repositories in `/root/repos` (DESIGN §2) and the clone command. */
 class Repos(private val env: Env) {
     private val _list = MutableStateFlow<List<Repo>>(emptyList())
     val list: StateFlow<List<Repo>> = _list.asStateFlow()
 
-    suspend fun refresh() = withContext(Dispatchers.IO) { _list.value = scan(env.repos) }
+    /** The folder of the clone that runs: it is not a repository yet. */
+    @Volatile private var partial: String? = null
+
+    suspend fun refresh() = withContext(Dispatchers.IO) { _list.value = scan(env.repos).filter { it.name != partial } }
+
+    private val _clone = MutableStateFlow<Clone?>(null)
+
+    /** The clone job that runs, or the errors of the last one; null after a job with no error. */
+    val clone: StateFlow<Clone?> = _clone.asStateFlow()
+    private var job: Job? = null
+
+    /**
+     * Clones [specs] one after the other in [scope] (the app scope); an error does not stop the others. A rotation, the app
+     * lock or another app does not stop the job (DESIGN §4), only [cancel]. Main thread only.
+     */
+    fun start(scope: CoroutineScope, specs: List<String>) {
+        if (job?.isActive == true || specs.isEmpty()) return
+        val before = job
+        _clone.value = Clone()
+        job = scope.launch {
+            // A cancelled job still deletes its part of a folder.
+            before?.join()
+            val errors = LinkedHashMap<String, Throwable>()
+            specs.forEachIndexed { i, spec ->
+                val prefix = if (specs.size > 1) "${i + 1}/${specs.size} $spec: " else ""
+                // Null after a cancel: a late output line must not bring the job back on the screen.
+                fun show(line: String) = _clone.update { it?.copy(line = prefix + line) }
+                show("")
+                try {
+                    clone(spec, ::show)
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    errors[spec] = e
+                }
+            }
+            _clone.value = if (errors.isEmpty()) null else Clone(errors = errors)
+        }
+    }
+
+    /** Stops the clone job, or forgets its errors. */
+    fun cancel() {
+        job?.cancel()
+        _clone.value = null
+    }
+
+    /** Stops the clone job and waits for its end (before a reset: it must not write into the guest). */
+    suspend fun stop() {
+        cancel()
+        job?.join()
+    }
 
     /** Clones [input] (`owner/repo` or an https URL) into `/root/repos/<name>`. Returns the name. */
-    suspend fun clone(input: String, line: (String) -> Unit): String = env.foreground {
+    private suspend fun clone(input: String, line: (String) -> Unit): String = env.foreground {
         val source = source(input) ?: throw IOException("Type owner/repo or an https link")
         if (withContext(Dispatchers.IO) { File(env.repos, source.name).exists() }) {
             throw IOException("A repository with the name ${source.name} is already there")
         }
         env.repos.mkdirs()
+        partial = source.name
         var last = ""
         var code = -1
         try {
@@ -39,7 +101,8 @@ class Repos(private val env: Env) {
             withContext(NonCancellable + Dispatchers.IO) {
                 // A stopped or failed clone can leave a part of the folder, and a new try would then fail. The check
                 // above proved that the folder was not there before (review KM-M-12).
-                if (code != 0) runCatching { Tree.delete(File(env.repos, source.name)) }
+                if (code != 0) { val _ = runCatching { Tree.delete(File(env.repos, source.name)) } }
+                partial = null
                 refresh()
             }
         }
@@ -69,6 +132,8 @@ class Repos(private val env: Env) {
 
         private fun branch(dir: File): String? {
             val head = Tree.readSmall(File(dir, ".git/HEAD"))?.trim() ?: return null
+            // A repository with the reftable format has this name for all branches: no branch is better than a wrong one.
+            if (head == "ref: refs/heads/.invalid") return null
             return if (head.startsWith("ref: refs/heads/")) head.removePrefix("ref: refs/heads/") else head.take(7)
         }
 

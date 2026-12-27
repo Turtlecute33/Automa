@@ -21,6 +21,7 @@ import kotlinx.coroutines.withTimeout
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
+import java.nio.file.Files
 
 /** What the user selects in a running chat. */
 enum class Setting { Model, Mode, Effort }
@@ -29,9 +30,12 @@ enum class Setting { Model, Mode, Effort }
 interface Guest {
     /**
      * The text of the guest file [path] when it is in the guest folder [within] (after links) and at most [max]
-     * bytes, else null.
+     * bytes, else null. With a folder in [within], also null for a login file ([Env.isLogin]).
      */
     fun read(path: String, max: Int, within: String = "/"): String?
+
+    /** True when [path] is in the guest folder [within] (after links) and no file, folder or link is there. */
+    fun isNew(path: String, within: String): Boolean
 
     /** Runs [command] in the guest folder [cwd] and returns its exit code. */
     suspend fun exit(command: List<String>, cwd: String): Int
@@ -46,10 +50,19 @@ class EnvGuest(private val env: Env) : Guest {
         val root = File(env.rootfs, within.removePrefix("/")).canonicalFile
         val file = File(env.rootfs, path.removePrefix("/")).canonicalFile
         if (!file.path.startsWith(root.path + File.separator) || !file.isFile || file.length() > max) return null
+        // A chat in the home folder has the agent logins below it: no card shows them (review SEC-22).
+        if (within != "/" && Env.isLogin(file.path.removePrefix(env.rootfs.canonicalPath))) return null
         // The file can grow after the check: read at most max bytes (review KM-M-06).
         val bytes = file.inputStream().use { it.readNBytes(max + 1) }
         if (bytes.size > max) null else bytes.toString(Charsets.UTF_8)
     }.getOrNull()
+
+    override fun isNew(path: String, within: String): Boolean = runCatching {
+        val root = File(env.rootfs, within.removePrefix("/")).canonicalFile
+        val named = File(env.rootfs, path.removePrefix("/"))
+        val file = named.canonicalFile
+        file.path.startsWith(root.path + File.separator) && !file.exists() && !Files.isSymbolicLink(named.toPath())
+    }.getOrDefault(false)
 
     override fun append(path: String, text: String): Boolean = runCatching {
         val root = env.rootfs.canonicalFile
@@ -72,6 +85,12 @@ class EnvGuest(private val env: Env) : Guest {
  */
 @OptIn(ExperimentalCoroutinesApi::class)
 abstract class Driver(val dir: String) {
+    /**
+     * The chat is in the home folder, with no project. It holds the settings of the user, not of a cloned repository, and
+     * Claude Code never saves a trust answer for it. So the chat needs no trust question there (review SEC-27).
+     */
+    protected val home = dir == Env.HOME
+
     protected val flow = MutableStateFlow(ChatState())
     val state: StateFlow<ChatState> = flow.asStateFlow()
 
@@ -93,7 +112,7 @@ abstract class Driver(val dir: String) {
     internal var startMs = START_MS
 
     /** The agent program and its arguments. */
-    protected abstract fun command(): List<String>
+    internal abstract fun command(): List<String>
 
     /** Extra environment variables for the agent. */
     protected open fun environment(): Map<String, String> = emptyMap()
@@ -118,6 +137,15 @@ abstract class Driver(val dir: String) {
 
     /** Changes a setting for the next turns. */
     abstract suspend fun select(setting: Setting, id: String)
+
+    /**
+     * The user selects [id]. During the start, the kept choice of the last chat must not replace it ([preset]): the kept
+     * "Accept edits" came after a "Plan" of the user.
+     */
+    suspend fun choose(setting: Setting, id: String) = withContext(serial) {
+        defaults -= setting
+        select(setting, id)
+    }
 
     /** The command line that opens the same session in the agent's terminal UI, or null for a new session. */
     abstract fun terminal(): String?
@@ -316,18 +344,27 @@ private val ANSI = Regex("""\u001B(\[[0-?]*[ -/]*[@-~]|\][^\u0007\u001B]*(\u0007
 /**
  * Text from the agent or a repository for the screen: no terminal escape sequences and no control characters.
  * Invisible format characters (bidi controls, zero-width characters) become visible marks, so that the screen shows
- * the real order of a command (review SEC-17).
+ * the real order of a command (review SEC-17). Not for a text that the user approves: see [exact].
  */
-fun clean(text: String): String {
+fun clean(text: String): String = show(ANSI.replace(text, ""), controls = false)
+
+/**
+ * A command, a path or a file change that the user approves: all of it shows. Each control character becomes a visible
+ * mark. [clean] takes an escape sequence away with the text in it, and a shell runs that text (review SEC-28).
+ */
+fun exact(text: String): String = show(text.replace("\r\n", "\n").removeSuffix("\r"), controls = true)
+
+private fun show(text: String, controls: Boolean): String {
     val out = StringBuilder(text.length)
-    for (c in ANSI.replace(text, "")) {
+    for (c in text) {
         when {
             c == '\n' || c == '\t' -> out.append(c)
-            c.isISOControl() -> Unit
-            Character.getType(c) == Character.FORMAT.toInt() || c == '\u2028' || c == '\u2029' ->
-                out.append("<U+").append(c.code.toString(16).uppercase().padStart(4, '0')).append('>')
+            c.isISOControl() -> if (controls) out.mark(c)
+            Character.getType(c) == Character.FORMAT.toInt() || c == '\u2028' || c == '\u2029' -> out.mark(c)
             else -> out.append(c)
         }
     }
     return out.toString()
 }
+
+private fun StringBuilder.mark(c: Char) = append("<U+").append(c.code.toString(16).uppercase().padStart(4, '0')).append('>')

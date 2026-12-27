@@ -3,8 +3,10 @@ package app.automa.ui.keys
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -33,8 +35,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.window.SecureFlagPolicy
@@ -44,6 +44,7 @@ import app.automa.data.Secrets
 import app.automa.env.Tff
 import app.automa.ui.Icons
 import app.automa.ui.PrivateTextInput
+import app.automa.ui.SecretField
 import app.automa.ui.SecureWindow
 import app.automa.ui.nav.Navigator
 import app.automa.ui.userText
@@ -68,7 +69,7 @@ fun KeysScreen(nav: Navigator) {
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { adding = true }, icon = { Icon(Icons.Add, null) }, text = { Text("Add key") })
+            ExtendedFloatingActionButton(onClick = { adding = true }, icon = { Icon(Icons.Add, "Add key") }, text = { Text("Add key") })
         },
     ) { padding ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = padding) {
@@ -84,26 +85,26 @@ fun KeysScreen(nav: Navigator) {
             error?.let { text ->
                 item(key = "error") {
                     ListItem(
-                        headlineContent = { Text(text, color = MaterialTheme.colorScheme.error) },
                         // A delete fails each time when the saved keys cannot be opened: a way out (review DS-L-43).
                         trailingContent = { TextButton(onClick = { clearing = true }) { Text("Delete all keys") } },
-                    )
+                    ) { Text(text, color = MaterialTheme.colorScheme.error) }
                 }
             }
             item(key = "tff") { TffRow(hasKey = Tff.KEY in names) }
             items(names.filter { it != Secrets.GH_TOKEN }, key = { it }) { name ->
                 ListItem(
-                    headlineContent = { Text(name) },
                     leadingContent = { Icon(Icons.Key, null) },
                     trailingContent = {
                         IconButton(onClick = {
                             error = null
                             // The error shows on the screen (review KM-P-05).
-                            scope.launch { runCatching { app.secrets.remove(name) }.onFailure { error = userText(it) } }
+                            app.scope.launch { runCatching { app.secrets.remove(name) }.onFailure { error = userText(it) } }
                         }) { Icon(Icons.Delete, "Delete $name") }
                     },
-                )
+                ) { Text(name) }
             }
+            // Room for the Add key button.
+            item(key = "end") { Spacer(Modifier.height(88.dp)) }
         }
     }
     if (adding) AddKeyDialog(onDismiss = { adding = false }, onClearAll = { adding = false; clearing = true })
@@ -149,7 +150,6 @@ private fun TffRow(hasKey: Boolean) {
         is Tff.Status.Failed -> userText(s.error)
     }
     ListItem(
-        headlineContent = { Text("Tokens for Friends models") },
         supportingContent = {
             Text(text, color = if (status is Tff.Status.Failed) MaterialTheme.colorScheme.error else Color.Unspecified)
         },
@@ -162,7 +162,7 @@ private fun TffRow(hasKey: Boolean) {
                 IconButton(onClick = { app.scope.launch { app.setup.models() } }) { Icon(Icons.Refresh, "Reload the model list") }
             }
         },
-    )
+    ) { Text("Tokens for Friends models") }
 }
 
 private val SUGGESTED = listOf(Tff.KEY)
@@ -194,15 +194,7 @@ private fun AddKeyDialog(onDismiss: () -> Unit, onClearAll: () -> Unit) {
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters, autoCorrectEnabled = false),
                         modifier = Modifier.fillMaxWidth(),
                     )
-                    OutlinedTextField(
-                        value = value,
-                        onValueChange = { value = it.take(8192) },
-                        label = { Text("Value") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
+                    SecretField("Value", max = 8192) { value = it }
                     error?.let {
                         Text(it, color = MaterialTheme.colorScheme.error)
                         // A save fails each time when the saved keys cannot be opened: a way out (review DS-L-43).

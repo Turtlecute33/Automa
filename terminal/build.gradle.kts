@@ -6,7 +6,7 @@ plugins {
 android {
     // The vendored code imports com.termux.view.R.
     namespace = "com.termux.view"
-    compileSdk = 37
+    compileSdk { version = release(37) { minorApiLevel = 2 } }
 
     defaultConfig {
         minSdk = 35

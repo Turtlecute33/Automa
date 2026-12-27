@@ -5,7 +5,6 @@ import android.util.TypedValue
 import android.view.WindowInsets as PlatformInsets
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -61,6 +60,7 @@ import app.automa.term.Look
 import app.automa.term.Tab
 import app.automa.ui.Icons
 import app.automa.ui.SectionHeader
+import app.automa.ui.openLink
 import app.automa.ui.nav.Navigator
 import app.automa.ui.nav.Route
 import com.termux.view.TerminalView
@@ -144,7 +144,7 @@ fun TerminalScreen(id: Int, nav: Navigator) {
                         host = url.toUri().host.orEmpty(),
                         onOpen = {
                             app.links.clear()
-                            runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, url.toUri())) }
+                            openLink(context, url)
                         },
                         onDismiss = app.links::clear,
                         modifier = Modifier.align(Alignment.TopCenter),
@@ -289,15 +289,16 @@ private fun SessionSheet(
             item(key = "header") { SectionHeader("Sessions") }
             items(tabs, key = { it.id }) { tab ->
                 ListItem(
-                    headlineContent = { Text(tab.title + if (tab.id == current) "  ·  shown" else "") },
+                    // The session on the screen is the selected one: a tap on it only closes the sheet.
+                    selected = tab.id == current,
+                    onClick = { if (tab.id == current) onDismiss() else onSwitch(tab.id) },
                     supportingContent = { Text(tab.exit?.let { "Ended with code $it" } ?: tab.dir) },
                     leadingContent = { Box(Modifier.size(10.dp).background(dot(tab), CircleShape)) },
                     trailingContent = {
                         if (tab.id != current) IconButton(onClick = { onCloseOther(tab.id) }) { Icon(Icons.Close, "Close ${tab.title}") }
                     },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = if (tab.id != current) Modifier.clickable { onSwitch(tab.id) } else Modifier,
-                )
+                ) { Text(tab.title) }
             }
             item(key = "end") { Spacer(Modifier.height(24.dp)) }
         }

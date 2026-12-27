@@ -39,7 +39,7 @@ class SessionService : Service() {
     private val network = object : ConnectivityManager.NetworkCallback() {
         override fun onLinkPropertiesChanged(network: Network, link: LinkProperties) {
             // The write can resolve a host name and reads files: not on the main thread.
-            thread(name = "automa-dns") { runCatching { Dns.write(this@SessionService, app.env.file("/etc/resolv.conf")) } }
+            thread(name = "automa-dns") { val _ = runCatching { Dns.write(this@SessionService, app.env.file("/etc/resolv.conf")) } }
         }
     }
 
@@ -60,17 +60,20 @@ class SessionService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // Again here: the onDestroy of the service before this one can come after the start and clears it. Then no stop
+        // came, and the wake lock stayed.
+        running = true
         if (wake == null) {
             wake = getSystemService(PowerManager::class.java)
                 .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "automa:sessions").apply { acquire() }
             // An error here must not stop the start of the service: the DNS servers then stay as they are.
-            runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network) }
+            val _ = runCatching { getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(network) }
         }
         return START_NOT_STICKY
     }
 
     override fun onDestroy() {
-        if (wake != null) runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network) }
+        if (wake != null) { val _ = runCatching { getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(network) } }
         wake?.release()
         wake = null
         running = false

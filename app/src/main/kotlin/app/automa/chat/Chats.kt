@@ -2,6 +2,8 @@ package app.automa.chat
 
 import android.content.Context
 import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.MutableState
+import androidx.compose.runtime.mutableStateOf
 import app.automa.data.Prefs
 import app.automa.env.Agent
 import app.automa.env.Env
@@ -26,7 +28,7 @@ data class ChatTab(val id: Int, val title: String, val dir: String, val agent: A
  * screen; [SessionService] keeps the app in the foreground while a chat is open. Main thread only.
  */
 class Chats(private val context: Context, private val env: Env, private val prefs: Prefs, private val scope: CoroutineScope) {
-    private class Item(val tab: ChatTab, val driver: Driver, val job: Job, val draft: String)
+    private class Item(val tab: ChatTab, val driver: Driver, val job: Job, val draft: MutableState<String>)
 
     private val items = mutableListOf<Item>()
     private val _tabs = MutableStateFlow<List<ChatTab>>(emptyList())
@@ -44,7 +46,7 @@ class Chats(private val context: Context, private val env: Env, private val pref
         }
         // The model, effort and mode of the last chat with this agent (DESIGN §13).
         driver.defaults = prefs.choices(agent)
-        val tab = ChatTab(nextId++, "${dir.substringAfterLast('/')} · ${agent.label}", dir, agent)
+        val tab = ChatTab(nextId++, "${Env.name(dir)} · ${agent.label}", dir, agent)
         val job = scope.launch {
             try {
                 driver.run(env, this)
@@ -53,15 +55,15 @@ class Chats(private val context: Context, private val env: Env, private val pref
                 SessionService.sync(context)
             }
         }
-        items += Item(tab, driver, job, draft)
+        items += Item(tab, driver, job, mutableStateOf(draft))
         publish()
         return tab.id
     }
 
     fun driver(id: Int): Driver? = items.firstOrNull { it.tab.id == id }?.driver
 
-    /** The first composer text of the chat: the queued messages of the chat that it replaced ([restart]). */
-    fun draft(id: Int): String = items.firstOrNull { it.tab.id == id }?.draft.orEmpty()
+    /** The composer text of the chat. It is here, not on the screen: it stays when the user goes to another screen. */
+    fun draft(id: Int): MutableState<String>? = items.firstOrNull { it.tab.id == id }?.draft
 
     /** The open chats whose agent has not ended. */
     fun running() = items.count { it.driver.state.value.ended == null }
@@ -78,11 +80,12 @@ class Chats(private val context: Context, private val env: Env, private val pref
 
     /**
      * Closes the chat and opens a new one with the same agent and folder (for example after a login). The messages
-     * that waited in the queue go to the composer of the new chat: an agent that ended must not lose them.
+     * that waited in the queue and the text of the composer go to the composer of the new chat: an agent that ended must
+     * not lose them.
      */
     fun restart(id: Int): Int? {
         val item = items.firstOrNull { it.tab.id == id } ?: return null
-        val left = item.driver.drain().filter { it.isNotBlank() }.joinToString("\n\n")
+        val left = join(item.driver.drain() + item.draft.value)
         close(id)
         return open(item.tab.dir, item.tab.agent, left)
     }
@@ -109,3 +112,6 @@ class Chats(private val context: Context, private val env: Env, private val pref
         const val STOP_MS = 3000L
     }
 }
+
+/** The texts as one composer text, with an empty line between them. */
+fun join(texts: List<String>) = texts.filter { it.isNotBlank() }.joinToString("\n\n").take(MAX_MESSAGE)

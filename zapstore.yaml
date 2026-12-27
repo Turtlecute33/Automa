@@ -10,6 +10,7 @@ description: |
 
   - **Chat**: each agent has a chat made for touch. Each permission request, each question and each
     plan is a card with buttons. Commands and file changes show as cards with the output and the diff.
+  - **No project needed**: one tap runs Claude Code in the home folder.
   - **Terminal**: the real terminal UI of each agent, with two rows of extra keys.
   - **Agents**: opencode uses the models of Tokens for Friends (TFF), an OpenAI-compatible gateway,
     with your own TFF API key. Claude Code, Codex and Antigravity are optional: install them in

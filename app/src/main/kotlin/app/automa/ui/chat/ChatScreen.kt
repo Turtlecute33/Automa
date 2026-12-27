@@ -1,11 +1,10 @@
 package app.automa.ui.chat
 
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
@@ -21,8 +20,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.DropdownMenu
@@ -50,7 +49,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -58,18 +56,22 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.automa.app
 import app.automa.chat.ChatState
 import app.automa.chat.ChatTab
+import app.automa.chat.MAX_MESSAGE
 import app.automa.chat.MAX_QUEUE
 import app.automa.chat.Option
 import app.automa.chat.Queued
 import app.automa.chat.Setting
 import app.automa.chat.clean
+import app.automa.chat.join
 import app.automa.env.Agent
+import app.automa.env.Env
 import app.automa.ui.Icons
 import app.automa.ui.PrivateTextInput
 import app.automa.ui.nav.Navigator
@@ -87,7 +89,8 @@ fun ChatScreen(id: Int, nav: Navigator) {
     val tabs by app.chats.tabs.collectAsStateWithLifecycle()
     val tab = tabs.firstOrNull { it.id == id }
     val driver = remember(id) { app.chats.driver(id) }
-    if (tab == null || driver == null) {
+    val draft = remember(id) { app.chats.draft(id) }
+    if (tab == null || driver == null || draft == null) {
         LaunchedEffect(Unit) { nav.remove(Route.Chat(id)) }
         return
     }
@@ -96,8 +99,8 @@ fun ChatScreen(id: Int, nav: Navigator) {
     val scope = app.scope
     val ui = rememberCoroutineScope()
     val haptic = LocalHapticFeedback.current
-    // A chat that replaced another one starts with the queued messages of that chat.
-    var text by rememberSaveable(id) { mutableStateOf(app.chats.draft(id).take(MAX_MESSAGE)) }
+    var text by draft
+    val list = rememberLazyListState()
     var picking by remember { mutableStateOf<Setting?>(null) }
 
     var opening by remember { mutableStateOf<Job?>(null) }
@@ -110,17 +113,21 @@ fun ChatScreen(id: Int, nav: Navigator) {
         opening = ui.launch { nav.go(Route.Terminal(app.sessions.open(dir, tab.agent, command))) }
     }
 
+    fun restart() {
+        app.chats.restart(id)?.let { new ->
+            nav.remove(Route.Chat(id))
+            nav.go(Route.Chat(new))
+        }
+    }
+
     Column(Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-        ChatBar(tab, state, onBack = nav::back, onTerminal = ::terminal, onRestart = {
-            app.chats.restart(id)?.let { new ->
-                nav.remove(Route.Chat(id))
-                nav.go(Route.Chat(new))
-            }
-        }, onClose = { app.chats.close(id) })
+        ChatBar(tab, state, onBack = nav::back, onTerminal = ::terminal, onRestart = ::restart, onClose = { app.chats.close(id) })
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            val list = rememberLazyListState()
-            // Newest at the bottom: a reversed list stays at the end while the agent writes.
-            LazyColumn(state = list, reverseLayout = true, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = 8.dp)) {
+            // Newest at the bottom: a reversed list stays at the end while the agent writes. The list keeps its first visible
+            // item on the screen: "end" is always the first one, so that new rows push the old ones up. Without it, the new
+            // rows of a long chat came below the screen.
+            LazyColumn(state = list, reverseLayout = true, modifier = Modifier.fillMaxSize(), contentPadding = PaddingValues(top = 8.dp)) {
+                item(key = "end") { Spacer(Modifier.height(8.dp)) }
                 if (state.busy && state.asks.isEmpty()) item(key = "working") { Working() }
                 state.login?.let { reason ->
                     item(key = "login") {
@@ -133,6 +140,16 @@ fun ChatScreen(id: Int, nav: Navigator) {
                 // Also with a note on the screen (Claude Code in a folder with no trust): the start still runs.
                 if (state.starting && state.asks.isEmpty()) item(key = "starting") { Working("Starting ${tab.agent.label}…") }
             }
+            if (state.entries.isEmpty() && !state.starting && !state.busy && state.login == null && state.asks.isEmpty() && state.ended == null) {
+                Text(
+                    if (tab.dir == Env.HOME) "${tab.agent.label} is ready. It works in your home folder, with no project."
+                    else "${tab.agent.label} is ready. It works in ${Env.name(tab.dir)}.",
+                    style = MaterialTheme.typography.bodyLarge,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    textAlign = TextAlign.Center,
+                    modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp),
+                )
+            }
         }
         state.asks.firstOrNull()?.let { ask ->
             // A new state for each card: a press on one card cannot go to the next (review SEC-18).
@@ -141,12 +158,7 @@ fun ChatScreen(id: Int, nav: Navigator) {
             }
         }
         if (state.ended != null) {
-            EndBar(state.ended!!, onRestart = {
-                app.chats.restart(id)?.let { new ->
-                    nav.remove(Route.Chat(id))
-                    nav.go(Route.Chat(new))
-                }
-            })
+            EndBar(state.ended!!, onRestart = ::restart)
         } else {
             Settings(state, onPick = { picking = it })
             Queue(
@@ -171,6 +183,7 @@ fun ChatScreen(id: Int, nav: Navigator) {
                         haptic.performHapticFeedback(HapticFeedbackType.Confirm)
                         text = ""
                         scope.launch { driver.submit(message) }
+                        ui.launch { list.scrollToItem(0) }
                     }
                 },
                 onStop = {
@@ -193,7 +206,7 @@ fun ChatScreen(id: Int, nav: Navigator) {
             picking = null
             // The next chats with this agent start with this choice.
             app.prefs.setChoice(tab.agent, setting, option.id)
-            scope.launch { driver.select(setting, option.id) }
+            scope.launch { driver.choose(setting, option.id) }
         }
     }
 }
@@ -206,7 +219,7 @@ private fun ChatBar(tab: ChatTab, state: ChatState, onBack: () -> Unit, onTermin
         navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.Back, "Back") } },
         title = {
             Column {
-                Text(tab.dir.substringAfterLast('/'), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(if (tab.dir == Env.HOME) "Home folder" else Env.name(tab.dir), maxLines = 1, overflow = TextOverflow.Ellipsis)
                 Text(
                     listOfNotNull(tab.agent.label, label(state.model, state.models)).joinToString(" · "),
                     style = MaterialTheme.typography.labelMedium,
@@ -291,12 +304,13 @@ private fun Commands(text: String, commands: List<Option>, onPick: (String) -> U
     Column(Modifier.fillMaxWidth()) {
         matches.forEach { command ->
             ListItem(
-                // Cleaned for the screen only; the composer gets the id as the agent gave it (review DS-L-86).
-                headlineContent = { Text("/${clean(command.id)}", fontFamily = Mono) },
+                onClick = { onPick("/${command.id} ") },
                 supportingContent = command.description.takeIf { it.isNotBlank() }?.let { { Text(it, maxLines = 1, overflow = TextOverflow.Ellipsis) } },
                 colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable { onPick("/${command.id} ") },
-            )
+            ) {
+                // Cleaned for the screen only; the composer gets the id as the agent gave it (review DS-L-86).
+                Text("/${clean(command.id)}", fontFamily = Mono)
+            }
         }
     }
 }
@@ -328,9 +342,6 @@ private fun Queue(queue: List<Queued>, onEdit: (Queued) -> Unit, onRemove: (Queu
         }
     }
 }
-
-/** The texts as one composer text, with an empty line between them. */
-private fun join(texts: List<String>) = texts.filter { it.isNotBlank() }.joinToString("\n\n").take(MAX_MESSAGE)
 
 @Composable
 private fun Composer(text: String, onText: (String) -> Unit, busy: Boolean, ready: Boolean, agent: String, onSend: () -> Unit, onStop: () -> Unit) {
@@ -381,16 +392,15 @@ private fun OptionSheet(setting: Setting, current: String?, options: List<Option
         LazyColumn {
             items(unique, key = { "option-${it.id}" }) { option ->
                 ListItem(
-                    headlineContent = { Text(option.label) },
+                    selected = option.id == current,
+                    onClick = { onPick(option) },
                     supportingContent = option.description.takeIf { it.isNotBlank() }?.let { { Text(it, maxLines = 2, overflow = TextOverflow.Ellipsis) } },
-                    leadingContent = { RadioButton(selected = option.id == current, onClick = { onPick(option) }) },
+                    // The row is the control, with its state for TalkBack: the button only shows it.
+                    leadingContent = { RadioButton(selected = option.id == current, onClick = null) },
                     colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                    modifier = Modifier.clickable { onPick(option) },
-                )
+                ) { Text(option.label) }
             }
             item(key = "end") { Spacer(Modifier.height(24.dp)) }
         }
     }
 }
-
-private const val MAX_MESSAGE = 100_000

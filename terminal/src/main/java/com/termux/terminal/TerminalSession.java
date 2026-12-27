@@ -381,7 +381,8 @@ public final class TerminalSession extends TerminalOutput {
                     // Negated signal.
                     exitDescription += " (signal " + (-exitCode) + ")";
                 }
-                exitDescription += " - press Enter]";
+                // Automa: no "press Enter" (upstream closes the tab with it); the screen has a Close button.
+                exitDescription += "]";
 
                 byte[] bytesToWrite = exitDescription.getBytes(StandardCharsets.UTF_8);
                 mEmulator.append(bytesToWrite, bytesToWrite.length);

@@ -60,23 +60,33 @@ data class Diff(val files: List<File>) {
 
         /** A diff from the old and the new text of one file: the removed lines, then the added lines. */
         fun of(path: String, old: String, new: String): Diff {
-            val a = if (old.isEmpty()) emptyList() else old.lines()
-            val b = if (new.isEmpty()) emptyList() else new.lines()
+            // The end of the last line is not one more line, when it is the same in the two texts.
+            val end = if (listOf(old, new).all { it.isEmpty() || it.endsWith("\n") }) "\n" else ""
+            val a = if (old.isEmpty()) emptyList() else old.removeSuffix(end).lines()
+            val b = if (new.isEmpty()) emptyList() else new.removeSuffix(end).lines()
             // Keep the lines that are the same at the start and at the end as context.
             var start = 0
             while (start < a.size && start < b.size && a[start] == b[start]) start++
-            var end = 0
-            while (end < a.size - start && end < b.size - start && a[a.size - 1 - end] == b[b.size - 1 - end]) end++
+            var same = 0
+            while (same < a.size - start && same < b.size - start && a[a.size - 1 - same] == b[b.size - 1 - same]) same++
             val lines = a.subList(maxOf(0, start - 2), start).map { " $it" } +
-                a.subList(start, a.size - end).map { "-$it" } +
-                b.subList(start, b.size - end).map { "+$it" } +
-                a.subList(a.size - end, minOf(a.size, a.size - end + 2)).map { " $it" }
+                a.subList(start, a.size - same).map { "-$it" } +
+                b.subList(start, b.size - same).map { "+$it" } +
+                a.subList(a.size - same, minOf(a.size, a.size - same + 2)).map { " $it" }
             return Diff(listOf(File(path, lines)))
         }
 
-        /** A diff from unified diff text (lines with "@@", "+", "-" and " "). */
-        fun unified(path: String, text: String): Diff =
-            Diff(listOf(File(path, text.lines().filter { it.isNotEmpty() && it[0] in "+- @" && !it.startsWith("+++") && !it.startsWith("---") })))
+        /**
+         * A diff from unified diff text (lines with "@@", "+", "-" and " "). The file header ("---", "+++") is only before
+         * the first "@@": after it, such a line is a change (a removed "-- comment").
+         */
+        fun unified(path: String, text: String): Diff {
+            val lines = text.lines()
+            val start = lines.indexOfFirst { it.startsWith("@@") }
+            return Diff(
+                listOf(File(path, lines.filterIndexed { i, it -> it.isNotEmpty() && it[0] in "+- @" && !(i < start && (it.startsWith("+++") || it.startsWith("---"))) })),
+            )
+        }
     }
 }
 
@@ -161,6 +171,9 @@ fun effortLabel(id: String) = if (id == "xhigh") "Extra high" else clean(id).rep
 /** A message that waits until the agent is free: the end of the turn, of the start and of the open cards. */
 @Immutable
 data class Queued(val key: String, val text: String)
+
+/** The longest message to an agent, and the longest text of the composer. */
+const val MAX_MESSAGE = 100_000
 
 /** The most messages in the queue (review SEC-20: a limit for each list). */
 const val MAX_QUEUE = 20

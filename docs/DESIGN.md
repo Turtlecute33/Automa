@@ -29,6 +29,10 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   demand (Settings → Coding agents) and logs in with an own account inside the agent (Claude
   subscription, ChatGPT, Google account). They do not use TFF. Automa has no model setting for them: the user
   selects the model with `/model` (decision of the owner, 2026-11-17).
+- The home screen has a "No project" row above the repositories: one tap runs Claude Code in the guest home
+  folder `/root`, with no repository (request of the owner, 2026-12-27). Its terminal button opens the
+  terminal UI, and its menu opens the sheet with the other agents and a shell. With no Claude Code, the row
+  opens that sheet. Trust: §13.
 - The look is the look of Varco: Catppuccin Mocha colours, JetBrains Mono in the terminal, a
   full-screen terminal with Varco's extra keys. The app is always dark (decision of the owner,
   2026-11-17). §5.
@@ -39,9 +43,13 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   `libproot-loader.so`, `libtalloc.so`, `libandroid-shmem.so`, from `scripts/fetch-proot.zsh`.
 - Files: `noBackupFilesDir/rootfs` (the guest root), `cacheDir/proot` (`PROOT_TMP_DIR`).
 - Command: `libproot.so --kill-on-exit --link2symlink -L -0 -r rootfs -b /dev -b /proc -b /sys
-  -w <dir> /usr/bin/env -u LD_LIBRARY_PATH -u PROOT_LOADER -u PROOT_TMP_DIR <program>`.
+  -b /system -b /apex -b /linkerconfig/ld.config.txt -w <dir> /usr/bin/env -u LD_LIBRARY_PATH -u PROOT_LOADER -u PROOT_TMP_DIR <program>`.
   The guest environment (and the secrets, §7) goes in the process environment, not in argv, so
   that no secret is in `/proc/<pid>/cmdline`.
+- The binds of `/system`, `/apex` and the linker configuration are for Antigravity: a Bionic program needs the
+  Android linker and libraries (F-12). Each app can read these folders, so the guest gets no new access. The
+  setup makes the folders in the guest: when a bind has no place there, PRoot makes temporary folders at each
+  start, and a stop (SIGKILL) leaves them.
 - Setup (`env/Setup.kt`), a list of steps. A mutex stops a second run (a double tap). Each step can run again; a failed setup continues
   at the failed step:
   1. Download the Alpine minirootfs (pinned URL and SHA-256 in `env/Pins.kt`) and extract it.
@@ -51,10 +59,18 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
      `TFF_API_KEY` is set (§8). A TFF error does not stop the setup.
   3. `apk upgrade` and `apk add` (Alpine signs its packages; the minirootfs has the keys).
   4. Download opencode (pinned version and SHA-256) to `/usr/local/bin/opencode`. The pin is on the
-     2.x line (2.3.1, decision of the owner, 2026-11-18; research OC-1, OC-17).
+     2.x line (2.6.7; decision of the owner, 2026-11-18; research OC-1, OC-17).
   5. Write `/etc/automa-setup` with the setup version.
   A new app version with a new setup version runs steps 2–5 again (for example a new opencode).
   Step 4 runs only when opencode is missing or older than the pin, so a setup does not undo an update.
+  Step 2 writes the opencode files in the home folder only when the user has none there. A symbolic link of
+  the user (for example `~/.config/opencode` to a dotfiles folder) counts as a file: the app reads the target
+  of a guest link as a host path, so it cannot look at the file, and a write through the link stopped each
+  setup (`Env.absent`).
+  A new guest gets the Alpine version of the pin (3.25). A guest from an older app stays on its Alpine branch
+  (3.24, with its updates) until a reset: Automa does not change `/etc/apk/repositories`, which the user can edit.
+- App start: the splash screen waits only for the settings, the setup state and the repository list. The
+  Keystore, the font, the TFF state and the delete of old files (`Setup.sweep`) come after it.
 - Update (Settings → Update, only on a ready guest, under the setup mutex, only when the user taps it):
   `apk upgrade -U`, then the newest stable opencode release of the line of the pin (2.x) from
   `api.github.com/repos/anomalyco/opencode/releases?per_page=30`. Not `releases/latest`: the
@@ -64,11 +80,11 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   temporary folder and then replaces `/usr/local/bin/opencode` with a rename, so a failure keeps the
   old program and open sessions continue.
 - Agents (`env/Agents.kt`, research F-10), on demand, under the setup mutex, only on a ready guest:
-  - Install: the pinned version in `env/Pins.kt` (Claude Code 2.1.311, Codex 0.169.0, Antigravity
-    1.5.27). The Claude Code and Codex download is a zstd file with a pinned SHA-256
+  - Install: the pinned version in `env/Pins.kt` (Claude Code 2.1.352, Codex 0.180.0, Antigravity
+    1.6.4). The Claude Code and Codex download is a zstd file with a pinned SHA-256
     (`downloads.claude.ai`, GitHub releases); `zstd` (an Alpine package) unpacks it in the guest;
     for Claude Code, the SHA-256 of the program must also match. The Antigravity download is a
-    tar.gz file in Google storage with one static musl program (`antigravity`) and a pinned
+    tar.gz file in Google storage with one Android program (`antigravity`, F-12) and a pinned
     SHA-512 (Google gives no SHA-256; `Download` selects the algorithm from the length of the
     digest); the tar reader extracts only the program. A rename puts it in `/usr/local/bin`, with a
     version file `/etc/automa-<command>`. The download is in the guest `/tmp`, where a guest program
@@ -77,7 +93,7 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   - Update (Settings → Update): each installed agent goes to its newest stable release, with the
     SHA-256 from the publisher (Claude Code: `stable` and its manifests; Codex: the `digest` of
     the GitHub asset), as for opencode (SEC-9b). Antigravity: the manifest of its own updater
-    (`manifests/linux_arm64_musl.json`: version, link, SHA-512). The link must be the musl arm64
+    (`manifests/android_arm64.json`: version, link, SHA-512). The link must be the Android arm64
     file of the same x.y.z version in `storage.googleapis.com/antigravity-public/antigravity-cli/`.
     An agent whose update fails does not stop the updates of the other agents and of opencode; its
     error shows at the end.
@@ -107,6 +123,9 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   the service, the GitHub login continues while the user is in the browser. The notification then
   says "Automa is working" and has no Stop action. The service stops after the last job and the
   last session.
+- These jobs run in the app scope, with their state in `Setup`, `Agents`, `GitHub` and `Repos`: a rotation, the
+  app lock or another screen does not stop them. The clone sheet comes back while a clone runs or has an error.
+  Only a dismiss of the sheet or a reset stops a clone.
 - A session runs `bash -l`, or an agent in a repository and then `bash -l` in the same folder:
   `opencode` (a tap on the repository), or `claude` or `codex --no-daemon --disable plugins` (the repository menu,
   when installed).
@@ -138,7 +157,8 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
 - Files: `files/HomeProvider` is a documents provider for the guest home folder `/root`, so that the
   system Files app and document pickers can open, share and import files. Only the system can bind
   (MANAGE_DOCUMENTS). No path leaves the home folder, and it does not follow links. With the app lock
-  on, it has no root.
+  on, it has no root. It does not show the login files of the agents (`Env.isLogin`; `~/.claude.json` too, where
+  Claude Code keeps the key of a Console login).
 
 ## 6. GitHub
 
@@ -274,7 +294,7 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
 
 ## 11. Tests
 
-- Unit tests: tar reader (path checks), setup step state machine, version order, release data
+- Unit tests: links of the user in the home folder, tar reader (path checks), setup step state machine, version order, release data
   parser, gh output parser, secret names, resolv.conf text, TFF model list (untrusted ids) and the
   managed config, the Claude Code manifest, the Codex release data, and the link check.
 - Emulator: setup, a shell session, the opencode TUI.
@@ -322,7 +342,17 @@ The single source of truth for Automa. Findings with IDs are in `research/`.
   `--version` under PRoot, and the chats start (the "no model", login and trust cards). A second
   Codex chat starts while the trust card of the first one is open, and "New chat" keeps a queued
   message.
-- Not tested by Claude: GitHub login, push, AI providers and the agent logins (live tests for the owner,
+- Emulator (Android 17, API 37), version 0.8.0: a new install on Alpine 3.25.1 (29 s, estimate), the update
+  from setup version 6, Settings → Update with the new Antigravity manifest, and Reset with a shell and a chat
+  open (no process stays). Claude Code 2.1.352 in the home folder with a scripted model server: turns, a file
+  card, the owner's own deny rules (the full user settings apply), two queued messages in two turns, a long
+  chat that follows new rows, a draft that stays after Home and a rotation. Antigravity 1.6.4 (the Android
+  build) with a scripted model: a command in the guest `bash`, a file with its diff, HTTP 401 on its port with
+  no token and with a wrong token, no process after a close of the chat and of the terminal. A clone continues
+  through a rotation and in the background, and a cancel deletes its folder. The app lock with the screen lock
+  taken away. The key field gives only dots to `uiautomator`. Trust in `[projects."/root"]` of Codex does not
+  reach a repository below it (`config/read`). Cold start (debug build, 10 starts): median 657 ms, 0.7.1 650 ms.
+- Not tested by Claude: Antigravity 1.6.4 on GrapheneOS (hardened memory for a Bionic program), GitHub login, push, AI providers and the agent logins (live tests for the owner,
   `docs/LIVE-TESTS.md`), each chat card with a real agent turn (L-10), behaviour on the Pixel.
 
 ## 12. Non-goals
@@ -352,7 +382,7 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   - opencode: `opencode acp` (Agent Client Protocol, OC-3).
   - Antigravity: `agy acp --disable-telemetry` (Agent Client Protocol version 1). The ACP code is
     one base class (`chat/AcpDriver.kt`) for opencode and Antigravity; the subclasses add the
-    command, the login text and, for opencode, the 1.x command check and the plan card.
+    command, the login text and, for opencode, the plan card.
     A text chunk goes to the row of its `messageId`. Antigravity sends no `messageId`: the chunk
     then goes to the newest row when that row has the same kind, else to a new row, so that the
     text after a tool or of the next turn comes below it. Question forms: the own answer of a
@@ -361,6 +391,8 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   - Start limit: the start messages of Codex and of the ACP agents have 90 s, as the `initialize`
     of Claude Code. After that the chat ends ("The agent did not answer at the start.") and the
     agent stops, so that "Starting" does not stay for ever.
+- The text of the composer is in `Chats`, not on the screen: it stays when the user goes to another screen, and
+  "New chat" takes it to the new chat, with the queued messages.
 - One model for all agents (`chat/Model.kt`): rows (user, text, thinking, tool, task list,
   note), requests that wait for the user (permission, questions, plan), the model, mode and effort
   lists, the slash commands. The protocol code has no Android types, so that unit tests drive it
@@ -398,7 +430,7 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
 - Last choices: a model, effort or mode that the user selects with a chip is kept for the agent
   (`Prefs`). A new chat with that agent selects each one after the start when the agent offers it,
   the model first (the efforts and modes can depend on it). Messages wait in the queue until this
-  is done (at most 30 s). The mode `auto` (Claude Code, Codex, Antigravity) is not kept, and it
+  is done (at most 30 s). A choice of the user during the start wins (review SEC-30). The mode `auto` (Claude Code, Codex, Antigravity) is not kept, and it
   forgets the kept mode: a new chat, maybe in a repository that the user does not know, must not
   run commands with no question before the user selects it again. A change by the agent (for
   example after a plan card) is not kept.
@@ -411,6 +443,9 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   when no config option has the mode. The Codex mode "Ask only for rm -f"
   (`on-request`) asks almost never (CX-7, review SEC-23).
 - Trust. A cloned repository must not start programs without a decision of the user:
+  - The home folder needs no trust answer (review SEC-27): it has the settings of the user, not of a repository,
+    and Claude Code never saves an answer for it ("Yes lasts for this session only"). Automa writes no trust entry
+    for it, so the repositories below it stay untrusted. The terminal UI of each agent still asks.
   - Claude Code: `-p` skips the trust question (CC-25). The chat uses the trust store of Claude
     Code (`~/.claude.json`: the folder or a parent folder). An untrusted folder gets
     `--setting-sources user --strict-mcp-config` (no project CLAUDE.md, hooks or MCP servers) and a
@@ -437,12 +472,14 @@ The native chat (decision of the owner, 2026-11-18). Research: `research/chat-cl
   -32000 ("Authentication required"). The card opens the
   TUI (the login there uses the link bar, §5), or the API keys screen for opencode.
 - Untrusted text: `clean()` removes terminal escape sequences and control characters from all agent
-  and repository text, and shows bidi and zero-width characters as `<U+XXXX>` (SEC-17). Markdown
+  and repository text, and shows bidi and zero-width characters as `<U+XXXX>` (SEC-17). What the user approves
+  (commands, paths, diffs, rules) goes through `exact()`: nothing is removed, each control character is a visible
+  mark (SEC-28). A command card names the folder when it is not the chat folder. Markdown
   becomes styled text only; only https links are active, and a tap shows the real host before the
   browser opens (SEC-21). A permission card wraps its text and shows where it cuts. Limits (SEC-20):
   tool output 20,000 characters, card input 20,000, one row 200,000, a chat 2,000 rows, Markdown
   60,000 (longer text stays plain), a message 100,000. A Write diff reads the old file only in the
-  chat folder (SEC-22).
+  chat folder, and no login file (SEC-22, SEC-27); the label says when it replaces a file that it does not show.
 - Cards: a new card ignores taps for 400 ms and answers once; with Claude `default_to_no`, "No"
   comes first (SEC-18). The login check of Claude Code runs in `/root` (SEC-15). Reset stops the
   chats and waits for their processes before it deletes the guest (SEC-16).

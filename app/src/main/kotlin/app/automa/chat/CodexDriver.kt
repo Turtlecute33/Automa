@@ -51,8 +51,8 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
 
     private val table get() = "[projects.\"${toml(dir)}\"]"
 
-    /** The config has the answer for this folder. */
-    private fun decided() = header(guest.read(CONFIG, 1 shl 20).orEmpty(), table)
+    /** The home folder needs no answer, or the config has the answer for this folder. */
+    private fun decided() = home || header(guest.read(CONFIG, 1 shl 20).orEmpty(), table)
 
     private suspend fun decide(): Boolean {
         // Again, with the lock: the chat that had the lock can have written the answer.
@@ -122,11 +122,19 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
 
     private suspend fun notify(method: String, p: JSONObject) {
         when (method) {
-            "turn/started" -> {
+            // Not the turns of a sub-agent thread: they would free the chat and close the cards of the main turn.
+            "turn/started" -> if (main(p)) {
                 turn = p.optJSONObject("turn")?.str("id").orEmpty()
                 update { it.copy(busy = true) }
             }
-            "turn/completed" -> completed(p.optJSONObject("turn") ?: JSONObject())
+            "turn/completed" -> {
+                // The server drops the open requests of a turn at its end (research CX-19).
+                requests.filterValues { p.str("threadId").isEmpty() || it.second.str("threadId") == p.str("threadId") }.keys.forEach {
+                    requests.remove(it)
+                    done(it)
+                }
+                if (main(p)) completed(p.optJSONObject("turn") ?: JSONObject())
+            }
             "item/started" -> item(p.optJSONObject("item") ?: return)
             "item/completed" -> item(p.optJSONObject("item") ?: return)
             "item/agentMessage/delta" -> append("msg-${p.str("itemId")}", p.str("delta"), thought = false)
@@ -157,7 +165,7 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
                 if (p.optBoolean("willRetry")) {
                     note("Retry: ${e.str("message")}")
                 } else {
-                    error = true
+                    if (main(p)) error = true
                     failure(e)
                 }
             }
@@ -171,6 +179,9 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
         }
     }
 
+    /** The notification [p] is of the thread of this chat (or names no thread). */
+    private fun main(p: JSONObject) = p.str("threadId").let { it.isEmpty() || thread.isEmpty() || it == thread }
+
     private fun failure(e: JSONObject) {
         if (e.opt("codexErrorInfo") == "unauthorized") update { it.copy(login = LOGIN) }
         else note(e.str("message").ifEmpty { "The turn failed." }, error = true)
@@ -179,9 +190,6 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
     private suspend fun completed(t: JSONObject) {
         turns++
         update { it.copy(busy = false) }
-        // The server drops its open requests at the end of a turn (research CX-19).
-        requests.keys.toList().forEach(::done)
-        requests.clear()
         when (t.str("status")) {
             "interrupted" -> note("Stopped.")
             "failed" -> if (!error) failure(t.optJSONObject("error") ?: JSONObject())
@@ -234,12 +242,12 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
                     "read" -> "Read ${clean(action.str("path").ifEmpty { action.str("name") })}"
                     "search" -> "Search ${clean(action.str("query"))}"
                     "listFiles" -> "List files"
-                    else -> clean(item.str("command"))
+                    else -> exact(item.str("command"))
                 }.take(Tools.TITLE)
                 val output = item.str("aggregatedOutput").takeIf { it.isNotEmpty() }?.let { clean(it).takeLast(OUTPUT) }
                 val code = if (item.isNull("exitCode") || !item.has("exitCode")) "" else "\nexit code ${item.optInt("exitCode")}"
                 Entry.Tool(
-                    "item-$id", Kind.Command, title, "$ " + cut(clean(item.str("command")), Tools.INPUT),
+                    "item-$id", Kind.Command, title, "$ " + cut(exact(item.str("command")), Tools.INPUT),
                     (output ?: (old as? Entry.Tool)?.output)?.let { it + code } ?: code.trim().ifEmpty { null },
                     status = status,
                 )
@@ -286,7 +294,8 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
                     key,
                     if (network != null) "Allow network access to ${clean(network.str("host"))}?" else "Run this command?",
                     listOfNotNull(
-                        p.str("command").takeIf { it.isNotEmpty() }?.let { "$ " + clean(it) },
+                        p.str("command").takeIf { it.isNotEmpty() }?.let { "$ " + cut(exact(it), Tools.INPUT) },
+                        p.str("command").takeIf { it.isNotEmpty() }?.let { Tools.folder(p.str("cwd"), dir) },
                         p.str("reason").takeIf { it.isNotEmpty() }?.let(::clean),
                     ).joinToString("\n\n"),
                     null,
@@ -576,7 +585,7 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
                 d == "cancel" -> Choice(id, "No, and stop", Choice.Kind.Deny)
                 d is JSONObject && d.has("acceptWithExecpolicyAmendment") -> {
                     val prefix = d.optJSONObject("acceptWithExecpolicyAmendment")?.optJSONArray("execpolicy_amendment").strings().joinToString(" ")
-                    Choice(id, "Yes, and do not ask again for commands that start with ${clean(prefix)}", Choice.Kind.Always)
+                    Choice(id, "Yes, and do not ask again for commands that start with ${exact(prefix)}", Choice.Kind.Always)
                 }
                 d is JSONObject && d.has("applyNetworkPolicyAmendment") -> {
                     val a = d.optJSONObject("applyNetworkPolicyAmendment")?.optJSONObject("network_policy_amendment")
@@ -604,8 +613,10 @@ class CodexDriver(dir: String, private val guest: Guest) : Driver(dir) {
 
         /** The diff of the changes of a fileChange item (research CX-12). */
         fun diff(changes: JSONArray, dir: String): Diff = Diff(changes.objects().map { c ->
-            val text = clean(c.str("diff"))
-            val path = Tools.short(c.str("path"), dir)
+            val text = exact(c.str("diff"))
+            // A move writes to another file than the one of the diff.
+            val target = c.optJSONObject("kind")?.str("move_path").orEmpty()
+            val path = Tools.short(c.str("path"), dir) + if (target.isEmpty()) "" else " → " + Tools.short(target, dir)
             // The end of the last line is not one more line (review KM-M-37).
             val lines = if (text.isEmpty()) emptyList() else text.removeSuffix("\n").lines()
             when (c.optJSONObject("kind")?.str("type")) {

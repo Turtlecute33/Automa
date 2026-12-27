@@ -3,7 +3,6 @@ package app.automa.ui.settings
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
-import android.content.Intent
 import android.os.PersistableBundle
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -21,11 +20,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
-import androidx.core.net.toUri
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.automa.app
 import app.automa.git.GitHub
 import app.automa.ui.Icons
+import app.automa.ui.openLink
 import app.automa.ui.userText
 
 /**
@@ -56,7 +55,7 @@ fun LoginSheet(onDismiss: () -> Unit) {
                     Text(code, style = MaterialTheme.typography.displaySmall, fontFamily = FontFamily.Monospace)
                     Button(onClick = {
                         copy(context, code)
-                        context.startActivity(Intent(Intent.ACTION_VIEW, GitHub.DEVICE_URL.toUri()))
+                        openLink(context, GitHub.DEVICE_URL)
                     }) {
                         Icon(Icons.OpenInNew, null)
                         Text("Copy code and open GitHub", Modifier.padding(start = 8.dp))

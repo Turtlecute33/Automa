@@ -34,6 +34,8 @@ locally.
 
 ## Features
 
+- **No project needed**: one tap on the home screen runs Claude Code in your home folder, with your own
+  settings, skills and MCP servers. Its menu opens the other agents or a shell there.
 - **Chat**: tap a repository, then an agent. The chat shows the answers as formatted text, each
   command and file change as a card (tap it for the output and the diff), and the task list. Each
   request of the agent is a card: Yes, "do not ask again" rules, No with a note for the agent;
@@ -45,7 +47,7 @@ locally.
 - **The real opencode**: the official opencode build for Linux arm64, in the chat or in its own
   terminal. When opencode stops in the terminal, a shell stays open in the same folder.
 - **Claude Code, Codex and Antigravity**: Settings → Coding agents installs them on demand (each
-  one is a download of about 100 MB, and about 290 MB on the phone). Then the repository sheet opens
+  one is a download of about 85 to 120 MB, and about 275 to 320 MB on the phone). Then the repository sheet opens
   them. Antigravity is the Antigravity CLI of Google (`agy`). Log in with your account at the first start: Automa shows the login link and opens the
   browser after a tap. Select the model with `/model`. Remove deletes the program; your login
   stays.
@@ -57,7 +59,8 @@ locally.
 - **GitHub login**: the device flow of the official GitHub CLI. Automa shows a code; you type it
   on github.com. git and gh then work with no more questions: clone private repositories, push,
   `gh pr create`, `gh release create`.
-- **Clone**: `owner/repo`, an https link, or one or more repositories from your account list.
+- **Clone**: `owner/repo`, an https link, or one or more repositories from your account list. A clone
+  continues when you rotate the phone or go to another app.
 - **Terminal**: two rows of extra keys for Esc, Tab, Ctrl, Alt, paste and the arrows (they repeat
   while held). Tap Ctrl or Alt for one key, or hold to lock it. The session chip opens Home, Share,
   Close and the other sessions. Pinch to change the text size.
@@ -75,28 +78,32 @@ locally.
 
 ## Security
 
-- The setup downloads have pinned SHA-256 digests: the Alpine minirootfs 3.24.4 and opencode 2.3.1.
+- The setup downloads have pinned SHA-256 digests: the Alpine minirootfs 3.25.1 and opencode 2.6.7.
   Alpine packages are signed by Alpine; the minirootfs has the keys.
 - Update: opencode comes from the newest stable GitHub release of the 2.x line, checked with the
   SHA-256 that GitHub gives for the file. Automa does not install an older version or a pre-release.
 - opencode 2.x has no shared background server in Automa (`~/.config/opencode/service.json`): each
   start has its own server, which ends with the session.
-- Claude Code and Codex: the install has pinned SHA-256 digests (Claude Code 2.1.311, Codex
-  0.169.0). An update takes the newest stable release with the SHA-256 of the publisher (the Claude
+- Claude Code and Codex: the install has pinned SHA-256 digests (Claude Code 2.1.352, Codex
+  0.180.0). An update takes the newest stable release with the SHA-256 of the publisher (the Claude
   Code manifest, the GitHub digest for Codex).
-- Antigravity: the install has a pinned SHA-512 (Antigravity CLI 1.5.27). An update takes the release
-  of the Google manifest with its SHA-512, and only a link to the musl arm64 file of that version in
+- Antigravity: the install has a pinned SHA-512 (Antigravity CLI 1.6.4, the Android build). An update takes the release
+  of the Google manifest with its SHA-512, and only a link to the Android arm64 file of that version in
   Google storage. `AGY_CLI_DISABLE_AUTO_UPDATE=true` stops its own update in the background.
 - Links from programs (the agent logins): Automa shows the host and opens the browser only after a
   tap. Only https links.
 - Codex runs with `sandbox_mode = "danger-full-access"`, because its Linux sandbox cannot run under
   PRoot. The Android app sandbox is the limit, the same as for opencode and Claude Code. In the chat,
   the mode "Ask before changes" makes Codex ask before each command and each file change.
+- A permission card shows all of what it approves: control characters become visible marks, a long
+  line wraps, a moved file shows both paths, and a command names its folder when it is not the chat folder.
 - Chat and trust: a cloned repository cannot start programs (hooks, MCP servers, project settings)
   before you trust it. Claude Code uses the trust that you gave in its terminal UI; until then the
   chat loads no project settings. Codex asks in the chat before its first start in a folder.
   `agy acp` loads the hooks and MCP servers of a repository (`.agents/`) with no trust question, so
-  the Antigravity chat starts only in a folder that you trusted in the Antigravity terminal UI.
+  the Antigravity chat starts only in a folder that you trusted in the Antigravity terminal UI. The
+  home folder needs no trust question: it has only your own settings. This does not trust the
+  repositories in it.
 - The opencode chat (`opencode acp`) has a server on 127.0.0.1 inside. It gets a new random password
   at each start (opencode 2.x makes it; for 1.x, Automa gives it), so other apps on the phone cannot
   use it. Antigravity (chat and terminal UI) also has a server on 127.0.0.1: Automa gives it a random
@@ -199,7 +206,7 @@ On GrapheneOS, set "Native code debugging" to Allowed for Automa before the setu
 
 ## Build
 
-Requirements: JDK 21, the Android SDK (platform 37), and the NDK that AGP selects.
+Requirements: JDK 21, the Android SDK (platform 37.2), and the NDK that AGP selects.
 
 ```sh
 ./scripts/fetch-proot.zsh   # only to update PRoot; the checked files are in app/src/main/jniLibs
@@ -207,7 +214,7 @@ JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./gradlew :app:testDebugUnitTest :app:lin
 JAVA_HOME=/opt/homebrew/opt/openjdk@21 ./gradlew :app:assembleRelease
 ```
 
-The release APK is about 3.0 MB (estimate). After the setup, the environment uses about
+The release APK is about 3.3 MB (estimate). After the setup, the environment uses about
 330 MB of app storage (estimate: opencode 248 MB, packages 75 MB).
 
 <details>
@@ -285,7 +292,12 @@ docs/                             DESIGN.md, research/, review/, LIVE-TESTS.md
   effort chips, and the trust question of its terminal UI. The DNS file follows a network change.
   The Antigravity install and Settings → Update (opencode 2.6.4, Claude Code 2.1.345, Codex 0.179.0,
   Antigravity 1.6.0) work, and the chats of these versions start.
-- Not tested yet: Antigravity with a Google login (live test L-11).
+- Emulator (Android 17, API 37), version 0.8.0: a new install on Alpine 3.25.1, the update of an older setup,
+  Settings → Update, and Reset with open sessions. Claude Code in the home folder and Antigravity 1.6.4
+  (the Android build) with scripted models: turns, command and file cards, the queue, and no process
+  after a close. A clone continues through a rotation and in the background. The key field gives only
+  dots to accessibility services.
+- Not tested yet: Antigravity with a Google login (live test L-11), and its Android build on GrapheneOS.
 - Not tested yet: chat turns with a real agent (live test L-10), the TFF model list with a real key, the Claude Code and Codex logins and tasks,
   the clone of more than one repository (it needs a GitHub login), GitHub login, push (live tests for the owner,
   [docs/LIVE-TESTS.md](docs/LIVE-TESTS.md)), and the behaviour on a Pixel with GrapheneOS.
